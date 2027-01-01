@@ -451,7 +451,7 @@ class ModelRouter:
 
         return ChatOpenAI(
             model=target.model,
-            api_key=target.api_key or "local-mlx",
+            api_key=target.api_key or "sk-optiq-local",
             base_url=target.base_url or None,
             temperature=temperature,
             use_responses_api=False,
