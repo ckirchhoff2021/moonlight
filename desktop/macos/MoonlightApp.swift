@@ -1,0 +1,486 @@
+import Cocoa
+import WebKit
+
+final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    private var window: NSWindow!
+    private var webView: WKWebView!
+    private var daemonURL: URL!
+    private var repoPath: String!
+    private var zoomFactor: CGFloat = 1.0
+    private var activeDownloads: [WKDownload: URL] = [:]
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let info = Bundle.main.infoDictionary
+        let urlString = (info?["MoonlightDaemonURL"] as? String) ?? "http://127.0.0.1:4800"
+        daemonURL = URL(string: urlString) ?? URL(string: "http://127.0.0.1:4800")!
+        repoPath = (info?["MoonlightRepoPath"] as? String) ?? "/Users/chenxiang/Downloads/Git/moonlight"
+
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        setupMainMenu()
+        setupWindow()
+        loadSplashScreen(statusText: "正在连接本地 Moonlight Daemon...")
+        bootstrapDaemonAndLoad()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            window.makeKeyAndOrderFront(self)
+        }
+        return true
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        return false
+    }
+
+    // MARK: - Window & WebView Setup
+
+    private func setupWindow() {
+        let contentRect = NSRect(x: 0, y: 0, width: 1440, height: 920)
+        window = NSWindow(
+            contentRect: contentRect,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "Moonlight"
+        window.titlebarAppearsTransparent = false
+        window.backgroundColor = NSColor(calibratedRed: 0.035, green: 0.043, blue: 0.063, alpha: 1.0)
+        window.minSize = NSSize(width: 980, height: 640)
+        window.center()
+        window.setFrameAutosaveName("MoonlightMainWindow")
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        webView = WKWebView(frame: window.contentView!.bounds, configuration: config)
+        webView.autoresizingMask = [.width, .height]
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        webView.setValue(false, forKey: "drawsBackground")
+        if #available(macOS 13.3, *) {
+            webView.isInspectable = true
+        }
+
+        window.contentView?.addSubview(webView)
+        window.makeKeyAndOrderFront(self)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: - Native Menu Bar
+
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // 1. Moonlight App Menu
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu()
+        appMenuItem.submenu = appMenu
+
+        appMenu.addItem(
+            withTitle: "About Moonlight",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(NSMenuItem.separator())
+
+        let restartItem = NSMenuItem(
+            title: "Restart Local Daemon",
+            action: #selector(restartDaemonAction),
+            keyEquivalent: "R"
+        )
+        restartItem.keyEquivalentModifierMask = [.command, .shift]
+        appMenu.addItem(restartItem)
+
+        let openBrowserItem = NSMenuItem(
+            title: "Open in Default Browser",
+            action: #selector(openInBrowserAction),
+            keyEquivalent: "O"
+        )
+        openBrowserItem.keyEquivalentModifierMask = [.command, .shift]
+        appMenu.addItem(openBrowserItem)
+
+        let openLogsItem = NSMenuItem(
+            title: "Open Daemon Logs Folder",
+            action: #selector(openLogsFolderAction),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(openLogsItem)
+
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(
+            withTitle: "Hide Moonlight",
+            action: #selector(NSApplication.hide(_:)),
+            keyEquivalent: "h"
+        )
+        let hideOthers = NSMenuItem(
+            title: "Hide Others",
+            action: #selector(NSApplication.hideOtherApplications(_:)),
+            keyEquivalent: "h"
+        )
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthers)
+        appMenu.addItem(
+            withTitle: "Show All",
+            action: #selector(NSApplication.unhideAllApplications(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(
+            withTitle: "Quit Moonlight",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+
+        // 2. Edit Menu (essential for Cmd+C / Cmd+V / Cmd+A / Cmd+Z in WKWebView)
+        let editMenuItem = NSMenuItem()
+        mainMenu.addItem(editMenuItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenuItem.submenu = editMenu
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redoItem = NSMenuItem(title: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(NSMenuItem.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        // 3. View Menu
+        let viewMenuItem = NSMenuItem()
+        mainMenu.addItem(viewMenuItem)
+        let viewMenu = NSMenu(title: "View")
+        viewMenuItem.submenu = viewMenu
+        viewMenu.addItem(withTitle: "Reload", action: #selector(reloadAction), keyEquivalent: "r")
+        viewMenu.addItem(NSMenuItem.separator())
+        viewMenu.addItem(withTitle: "Zoom In", action: #selector(zoomInAction), keyEquivalent: "+")
+        viewMenu.addItem(withTitle: "Zoom Out", action: #selector(zoomOutAction), keyEquivalent: "-")
+        viewMenu.addItem(withTitle: "Actual Size", action: #selector(zoomResetAction), keyEquivalent: "0")
+        viewMenu.addItem(NSMenuItem.separator())
+        let fullScreen = NSMenuItem(
+            title: "Toggle Full Screen",
+            action: #selector(NSWindow.toggleFullScreen(_:)),
+            keyEquivalent: "f"
+        )
+        fullScreen.keyEquivalentModifierMask = [.control, .command]
+        viewMenu.addItem(fullScreen)
+
+        // 4. Window Menu
+        let windowMenuItem = NSMenuItem()
+        mainMenu.addItem(windowMenuItem)
+        let windowMenu = NSMenu(title: "Window")
+        windowMenuItem.submenu = windowMenu
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(NSMenuItem.separator())
+        windowMenu.addItem(
+            withTitle: "Bring All to Front",
+            action: #selector(NSApplication.arrangeInFront(_:)),
+            keyEquivalent: ""
+        )
+        NSApp.windowsMenu = windowMenu
+
+        NSApp.mainMenu = mainMenu
+    }
+
+    // MARK: - Daemon Lifecycle
+
+    private func healthURL() -> URL {
+        return daemonURL.appendingPathComponent("health")
+    }
+
+    private func checkDaemonHealth(completion: @escaping (Bool) -> Void) {
+        var req = URLRequest(url: healthURL())
+        req.timeoutInterval = 1.5
+        URLSession.shared.dataTask(with: req) { _, resp, err in
+            if err == nil, let http = resp as? HTTPURLResponse, http.statusCode == 200 {
+                completion(true)
+            } else {
+                completion(false)
+            }
+        }.resume()
+    }
+
+    private func runMoonlightCLI(_ args: [String]) {
+        let moonlightBin = "\(repoPath!)/.venv/bin/moonlight"
+        guard FileManager.default.isExecutableFile(atPath: moonlightBin) else { return }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: moonlightBin)
+        proc.arguments = args
+        proc.currentDirectoryURL = URL(fileURLWithPath: repoPath)
+        proc.standardInput = FileHandle.nullDevice
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
+    }
+
+    private func bootstrapDaemonAndLoad() {
+        checkDaemonHealth { [weak self] healthy in
+            guard let self = self else { return }
+            if healthy {
+                DispatchQueue.main.async {
+                    self.webView.load(URLRequest(url: self.daemonURL))
+                }
+                return
+            }
+
+            DispatchQueue.main.async {
+                self.loadSplashScreen(statusText: "正在启动本地 Moonlight Daemon (:4800)...")
+            }
+            self.runMoonlightCLI(["daemon", "start"])
+            self.pollUntilReady(attemptsRemaining: 50)
+        }
+    }
+
+    private func pollUntilReady(attemptsRemaining: Int) {
+        if attemptsRemaining <= 0 {
+            DispatchQueue.main.async {
+                self.loadSplashScreen(
+                    statusText: "无法连接到 Moonlight Daemon (\(self.daemonURL.absoluteString))，请通过菜单「Moonlight → Restart Local Daemon」重试。",
+                    showError: true
+                )
+            }
+            return
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self = self else { return }
+            self.checkDaemonHealth { healthy in
+                if healthy {
+                    DispatchQueue.main.async {
+                        self.webView.load(URLRequest(url: self.daemonURL))
+                    }
+                } else {
+                    self.pollUntilReady(attemptsRemaining: attemptsRemaining - 1)
+                }
+            }
+        }
+    }
+
+    private func loadSplashScreen(statusText: String, showError: Bool = false) {
+        let accent = showError ? "#f43f5e" : "#6366f1"
+        let spinner = showError
+            ? ""
+            : "<div class=\"spinner\"></div>"
+        let html = """
+        <!doctype html>
+        <html>
+        <head>
+        <meta charset="utf-8" />
+        <style>
+          html, body {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle at 50% 35%, #121829 0%, #090b10 70%);
+            color: #e2e8f0;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+            display: flex; align-items: center; justify-content: center;
+          }
+          .card { text-align: center; max-width: 440px; padding: 32px; }
+          .title { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; margin-bottom: 10px; }
+          .sub { font-size: 13px; color: #94a3b8; line-height: 1.6; }
+          .spinner {
+            width: 28px; height: 28px; margin: 22px auto 0;
+            border: 2.5px solid rgba(148,163,184,0.2);
+            border-top-color: \(accent);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+          }
+          @keyframes spin { to { transform: rotate(360deg); } }
+        </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="title">Moonlight</div>
+            <div class="sub">\(statusText)</div>
+            \(spinner)
+          </div>
+        </body>
+        </html>
+        """
+        webView.loadHTMLString(html, baseURL: nil)
+    }
+
+    // MARK: - Menu Actions
+
+    @objc private func reloadAction() {
+        if webView.url?.host == nil {
+            bootstrapDaemonAndLoad()
+        } else {
+            webView.reload()
+        }
+    }
+
+    @objc private func restartDaemonAction() {
+        loadSplashScreen(statusText: "正在重启 Moonlight Daemon...")
+        DispatchQueue.global().async { [weak self] in
+            guard let self = self else { return }
+            self.runMoonlightCLI(["daemon", "stop"])
+            Thread.sleep(forTimeInterval: 1.0)
+            self.runMoonlightCLI(["daemon", "start"])
+            self.pollUntilReady(attemptsRemaining: 50)
+        }
+    }
+
+    @objc private func openInBrowserAction() {
+        NSWorkspace.shared.open(webView.url ?? daemonURL)
+    }
+
+    @objc private func openLogsFolderAction() {
+        let logsURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".moonlight/logs")
+        NSWorkspace.shared.open(logsURL)
+    }
+
+    @objc private func zoomInAction() {
+        zoomFactor = min(2.0, zoomFactor + 0.1)
+        webView.pageZoom = zoomFactor
+    }
+
+    @objc private func zoomOutAction() {
+        zoomFactor = max(0.6, zoomFactor - 0.1)
+        webView.pageZoom = zoomFactor
+    }
+
+    @objc private func zoomResetAction() {
+        zoomFactor = 1.0
+        webView.pageZoom = 1.0
+    }
+
+    // MARK: - WKUIDelegate (Open Panels, target=_blank, JS Dialogs)
+
+    func webView(
+        _ webView: WKWebView,
+        runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping ([URL]?) -> Void
+    ) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = parameters.allowsDirectories
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url {
+            NSWorkspace.shared.open(url)
+        }
+        return nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = "Moonlight"
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.beginSheetModal(for: window) { _ in completionHandler() }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = "Moonlight"
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { resp in
+            completionHandler(resp == .alertFirstButtonReturn)
+        }
+    }
+
+    // MARK: - WKNavigationDelegate & WKDownloadDelegate
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+        if let url = navigationAction.request.url,
+           let host = url.host,
+           host != "127.0.0.1",
+           host != "localhost",
+           (url.scheme == "http" || url.scheme == "https") {
+            NSWorkspace.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        navigationAction: WKNavigationAction,
+        didBecome download: WKDownload
+    ) {
+        download.delegate = self
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        navigationResponse: WKNavigationResponse,
+        didBecome download: WKDownload
+    ) {
+        download.delegate = self
+    }
+
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping (URL?) -> Void
+    ) {
+        let downloadsDir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+        var dest = downloadsDir.appendingPathComponent(suggestedFilename)
+        let base = dest.deletingPathExtension().lastPathComponent
+        let ext = dest.pathExtension
+        var idx = 1
+        while FileManager.default.fileExists(atPath: dest.path) {
+            let name = ext.isEmpty ? "\(base)_\(idx)" : "\(base)_\(idx).\(ext)"
+            dest = downloadsDir.appendingPathComponent(name)
+            idx += 1
+        }
+        activeDownloads[download] = dest
+        completionHandler(dest)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        if let dest = activeDownloads.removeValue(forKey: download) {
+            NSWorkspace.shared.activateFileViewerSelecting([dest])
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        activeDownloads.removeValue(forKey: download)
+    }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let delegate = MoonlightAppDelegate()
+app.delegate = delegate
+app.run()

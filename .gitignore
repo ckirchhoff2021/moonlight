@@ -21,6 +21,7 @@ build/
 # Frontend dependencies & build outputs
 web/node_modules/
 web/dist/
+desktop/build/
 
 # OS & Editor artifacts
 .DS_Store
