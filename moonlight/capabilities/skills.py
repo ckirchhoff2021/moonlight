@@ -31,6 +31,10 @@ SkillSource = Literal[
     "deep-mind",
 ]
 SkillMountType = Literal["symlink", "copy", "local"]
+ACTIVE_SKILL_SOURCES: frozenset[str] = frozenset(
+    {"workspace", "moonlight", "agents", "codex", "user-global"}
+)
+LIBRARY_SKILL_SOURCES: frozenset[str] = frozenset({"research-cli", "deep-mind"})
 DEFAULT_DEEP_MIND_ROOT = Path("/Users/chenxiang/Downloads/Git/deep-mind")
 CODEX_MOUNT_SUBDIR = Path(".agents") / "skills"
 
@@ -454,6 +458,7 @@ class SkillDTO(BaseModel):
     routing_hint: str = ""
     parent_group: str = ""
     in_workspace: bool = False
+    active_in_session: bool = False
     mounted_in_workspace: bool = False
     mount_type: SkillMountType | None = None
     workspace_path: str | None = None
@@ -481,6 +486,7 @@ class SkillInfo(BaseModel):
     routing_hint: str = ""
     parent_group: str = ""
     in_workspace: bool = False
+    active_in_session: bool = False
     mounted_in_workspace: bool = False
     mount_type: SkillMountType | None = None
     workspace_path: str | None = None
@@ -508,6 +514,7 @@ class SkillInfo(BaseModel):
             routing_hint=self.routing_hint,
             parent_group=self.parent_group,
             in_workspace=self.in_workspace,
+            active_in_session=self.active_in_session,
             mounted_in_workspace=self.mounted_in_workspace,
             mount_type=self.mount_type,
             workspace_path=self.workspace_path,
@@ -711,6 +718,7 @@ class SkillsScanner:
 
         skill_dir = skill_md.parent
         in_workspace = source == "workspace"
+        active_in_session = source in ACTIVE_SKILL_SOURCES
         mounted_in_workspace = False
         mount_type: SkillMountType | None = None
         workspace_path: str | None = None
@@ -749,6 +757,7 @@ class SkillsScanner:
             routing_hint=routing_hint,
             parent_group=parent_group,
             in_workspace=in_workspace,
+            active_in_session=active_in_session,
             mounted_in_workspace=mounted_in_workspace,
             mount_type=mount_type,
             workspace_path=workspace_path,
@@ -798,7 +807,11 @@ class SkillsScanner:
 
         return sorted(
             by_name.values(),
-            key=lambda s: (0 if s.in_workspace else 1, s.category, s.name.lower()),
+            key=lambda s: (
+                0 if s.in_workspace else (1 if s.active_in_session else 2),
+                s.category,
+                s.name.lower(),
+            ),
         )
 
     def scan(self, *, include_content: bool = False, cwd: Path | str | None = None) -> list[SkillDTO]:
@@ -815,13 +828,16 @@ class SkillsScanner:
         ready_only: bool = False,
         cwd: Path | str | None = None,
         workspace_only: bool = False,
+        active_only: bool = False,
     ) -> list[SkillDTO]:
-        """Filter scanned skills by search query, category, source, readiness, or workspace membership."""
+        """Filter scanned skills by search query, category, source, readiness, workspace, or active scope."""
         skills = self.scan(include_content=include_content, cwd=cwd)
         q = query.strip().lower()
         filtered: list[SkillDTO] = []
         for s in skills:
             if workspace_only and not s.in_workspace:
+                continue
+            if active_only and not s.active_in_session:
                 continue
             if category and s.category != category:
                 continue
@@ -979,13 +995,18 @@ class SkillsScanner:
         cwd: Path | str | None = None,
         max_skills: int = 40,
     ) -> str:
-        """Build a Codex/Antigravity progressive-disclosure `<available_skills>` index for System Prompt injection."""
-        infos = [s for s in self.scan_info(cwd=cwd) if s.ready][:max_skills]
+        """Build a strict Codex-standard `<available_skills>` index for System Prompt injection.
+
+        Only active skills (project workspace + explicit user-global directories) are injected.
+        External catalog libraries (`research-cli`, `deep-mind`) are NOT auto-loaded unless mounted
+        into the workspace's `.agents/skills/` directory.
+        """
+        infos = [s for s in self.scan_info(cwd=cwd) if s.ready and s.active_in_session][:max_skills]
         if not infos:
             return ""
 
         workspace_skills = [s for s in infos if s.in_workspace]
-        library_skills = [s for s in infos if not s.in_workspace]
+        global_skills = [s for s in infos if not s.in_workspace and s.active_in_session]
 
         lines: list[str] = [
             "<available_skills>",
@@ -1000,9 +1021,9 @@ class SkillsScanner:
             for s in workspace_skills:
                 desc = " ".join(s.description.split())[:140]
                 lines.append(f"- {s.name} ({s.path}/SKILL.md): {desc}")
-        if library_skills:
-            lines.append("\nGlobal & Library Skills (available on demand):")
-            for s in library_skills:
+        if global_skills:
+            lines.append("\nUser Global Skills (explicitly installed):")
+            for s in global_skills:
                 desc = " ".join(s.description.split())[:120]
                 lines.append(f"- {s.name} [{s.source}] ({s.path}/SKILL.md): {desc}")
         lines.append("</available_skills>")

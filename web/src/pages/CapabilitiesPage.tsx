@@ -81,7 +81,9 @@ export const CapabilitiesPage: React.FC = () => {
   // Skill filters
   const [skillQuery, setSkillQuery] = useState('');
   const [skillCategory, setSkillCategory] = useState('all');
-  const [skillFilterMode, setSkillFilterMode] = useState<'all' | 'workspace' | 'library' | 'ready' | 'offline'>('all');
+  const [skillFilterMode, setSkillFilterMode] = useState<
+    'all' | 'active' | 'workspace' | 'library' | 'ready' | 'offline'
+  >('all');
 
   const handleMountSkill = async (skillName: string, mode: 'symlink' | 'copy' = 'symlink') => {
     setBusyAction(`mount_${skillName}`);
@@ -257,8 +259,9 @@ export const CapabilitiesPage: React.FC = () => {
     const q = skillQuery.trim().toLowerCase();
     return skills.filter((s) => {
       if (skillCategory !== 'all' && s.category !== skillCategory) return false;
+      if (skillFilterMode === 'active' && !s.active_in_session) return false;
       if (skillFilterMode === 'workspace' && !s.in_workspace) return false;
-      if (skillFilterMode === 'library' && s.in_workspace) return false;
+      if (skillFilterMode === 'library' && s.active_in_session) return false;
       if (skillFilterMode === 'ready' && !s.ready) return false;
       if (skillFilterMode === 'offline' && s.required_env.length > 0) return false;
       if (!q) return true;
@@ -742,8 +745,9 @@ export const CapabilitiesPage: React.FC = () => {
                 className="rounded-xl border bg-white px-2.5 py-1.5 text-xs outline-none dark:bg-[#10141e]"
               >
                 <option value="all">All Skills</option>
+                <option value="active">Active in Session (Workspace + Global)</option>
                 <option value="workspace">In Workspace (.agents/skills)</option>
-                <option value="library">Library (Not in Workspace)</option>
+                <option value="library">Library Only (Mount to Activate)</option>
                 <option value="ready">Ready Only</option>
                 <option value="offline">Offline Only (No API Key)</option>
               </select>
@@ -769,9 +773,17 @@ export const CapabilitiesPage: React.FC = () => {
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono dark:bg-slate-800">
                           {sk.source_dir || sk.source}
                         </span>
-                        {sk.in_workspace && (
+                        {sk.in_workspace ? (
                           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono font-semibold text-emerald-600 dark:text-emerald-300">
                             {sk.mounted_in_workspace ? `Mounted (${sk.mount_type})` : 'In Workspace'}
+                          </span>
+                        ) : sk.active_in_session ? (
+                          <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono font-semibold text-sky-600 dark:text-sky-300">
+                            User Global
+                          </span>
+                        ) : (
+                          <span className="rounded bg-slate-500/15 px-1.5 py-0.5 font-mono text-slate-500 dark:text-slate-400">
+                            Library (Not Loaded)
                           </span>
                         )}
                         {sk.required_venv && (

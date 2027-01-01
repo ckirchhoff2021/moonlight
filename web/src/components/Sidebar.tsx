@@ -26,6 +26,7 @@ import { useApp } from '../lib/store';
 import { THEMES, getThemeMeta } from '../lib/themes';
 import type { NavPage, SessionDTO } from '../lib/types';
 import { FolderPickerModal } from './FolderPickerModal';
+import { MountSkillModal } from './MountSkillModal';
 import { NewSessionModal } from './NewSessionModal';
 
 const NAV_ITEMS: Array<{ id: NavPage; label: string; icon: React.FC<{ className?: string }> }> = [
@@ -46,11 +47,14 @@ export const Sidebar: React.FC = () => {
     cwd,
     recentWorkspaces,
     setWorkspacePickerOpen,
-    setNewSessionModalOpen,
+    openNewSessionModal,
+    mountSkillModalOpen,
+    setMountSkillModalOpen,
     selectWorkspace,
     openNativeFolderPicker,
     sessions,
     activeSessionId,
+    activeSession,
     selectSession,
     deleteSessionById,
     refreshSessions,
@@ -285,12 +289,17 @@ export const Sidebar: React.FC = () => {
 
         {cwdMenuOpen && (
           <div className="ml-card absolute left-3 right-3 top-14 z-40 rounded-2xl border p-2.5 shadow-2xl">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-1 flex items-center justify-between">
               <span className="text-[10px] font-semibold uppercase tracking-wider opacity-55">
-                Project Workspace
+                {activeSession ? 'Start Session in Folder' : 'Project Workspace'}
               </span>
               <span className="font-mono text-[10px] opacity-45">Cmd+O</span>
             </div>
+            {activeSession && (
+              <div className="mb-2 text-[10px] opacity-60 leading-snug">
+                Current session directory is locked. Picking another folder opens a new session.
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-1.5 mb-2.5">
               <button
@@ -377,6 +386,10 @@ export const Sidebar: React.FC = () => {
       </div>
       <FolderPickerModal />
       <NewSessionModal />
+      <MountSkillModal
+        open={mountSkillModalOpen}
+        onClose={() => setMountSkillModalOpen(false)}
+      />
 
       {/* Global Navigation */}
       <nav className="px-2 py-2 space-y-0.5 border-b">
@@ -424,7 +437,7 @@ export const Sidebar: React.FC = () => {
               Archived
             </button>
             <button
-              onClick={() => setNewSessionModalOpen(true)}
+              onClick={() => openNewSessionModal()}
               title="Start a new session and choose its project directory (Cmd+N)"
               className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-white shadow-sm hover:opacity-95 transition-opacity"
               style={{ background: 'var(--ml-user-bubble)' }}

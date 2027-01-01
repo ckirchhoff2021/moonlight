@@ -22,7 +22,9 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Loader2,
+  Lock,
   Maximize2,
+  Plus,
   RefreshCw,
   Search,
   X,
@@ -322,6 +324,7 @@ export const WorkspaceFilesPanel: React.FC = () => {
     sessionFiles,
     refreshSessionFiles,
     setWorkspacePickerOpen,
+    openNewSessionModal,
     injectToChat,
     pushToast,
   } = useApp();
@@ -539,14 +542,25 @@ export const WorkspaceFilesPanel: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => setWorkspacePickerOpen(true)}
-            title="Switch project workspace folder"
-            className="rounded-md p-1 opacity-65 hover:opacity-100 ml-subtle"
-          >
-            <FolderOpen className="h-3.5 w-3.5" />
-          </button>
+          {activeSession ? (
+            <button
+              type="button"
+              onClick={() => openNewSessionModal()}
+              title="Start a new session in another folder (current session workspace is locked)"
+              className="rounded-md p-1 opacity-65 hover:opacity-100 ml-subtle"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setWorkspacePickerOpen(true)}
+              title="Choose project workspace folder"
+              className="rounded-md p-1 opacity-65 hover:opacity-100 ml-subtle"
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+            </button>
+          )}
           {subTab === 'explorer' && (
             <button
               type="button"
@@ -582,14 +596,24 @@ export const WorkspaceFilesPanel: React.FC = () => {
             {folderName}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => setWorkspacePickerOpen(true)}
-          className="shrink-0 text-[10px] font-medium hover:underline"
-          style={{ color: 'var(--ml-accent-fg)' }}
-        >
-          Change
-        </button>
+        {activeSession ? (
+          <span
+            title="Workspace directory is locked for this session (Codex standard)"
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-medium opacity-60 ml-card"
+          >
+            <Lock className="h-2.5 w-2.5" />
+            Locked
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setWorkspacePickerOpen(true)}
+            className="shrink-0 text-[10px] font-medium hover:underline"
+            style={{ color: 'var(--ml-accent-fg)' }}
+          >
+            Choose
+          </button>
+        )}
       </div>
 
       {subTab === 'explorer' ? (

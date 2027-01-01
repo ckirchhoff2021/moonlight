@@ -22,9 +22,11 @@ export const FolderPickerModal: React.FC = () => {
   const {
     workspacePickerOpen,
     setWorkspacePickerOpen,
+    activeSession,
     cwd,
     recentWorkspaces,
     selectWorkspace,
+    openNewSessionModal,
     openNativeFolderPicker,
     pushToast,
   } = useApp();
@@ -75,8 +77,16 @@ export const FolderPickerModal: React.FC = () => {
 
   const handleConfirm = async (createNewSession: boolean) => {
     if (!activePath) return;
-    await selectWorkspace(activePath, { createNewSession });
     setWorkspacePickerOpen(false);
+    if (activeSession) {
+      if (createNewSession) {
+        openNewSessionModal(activePath);
+      } else {
+        await selectWorkspace(activePath);
+      }
+      return;
+    }
+    await selectWorkspace(activePath, { createNewSession });
   };
 
   const handleNativePick = async () => {
@@ -326,24 +336,39 @@ export const FolderPickerModal: React.FC = () => {
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleConfirm(true)}
-              disabled={!activePath}
-              className="rounded-xl border px-3 py-1.5 text-xs font-medium hover:opacity-90 ml-card disabled:opacity-40"
-            >
-              Open in New Session
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleConfirm(false)}
-              disabled={!activePath}
-              className="flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-40"
-              style={{ background: 'var(--ml-user-bubble)' }}
-            >
-              <Check className="h-3.5 w-3.5" />
-              <span>Use as Workspace</span>
-            </button>
+            {activeSession ? (
+              <button
+                type="button"
+                onClick={() => void handleConfirm(true)}
+                disabled={!activePath}
+                className="flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-40"
+                style={{ background: 'var(--ml-user-bubble)' }}
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>New Session in Folder...</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirm(true)}
+                  disabled={!activePath}
+                  className="rounded-xl border px-3 py-1.5 text-xs font-medium hover:opacity-90 ml-card disabled:opacity-40"
+                >
+                  Open in New Session
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirm(false)}
+                  disabled={!activePath}
+                  className="flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-95 disabled:opacity-40"
+                  style={{ background: 'var(--ml-user-bubble)' }}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Use as Workspace</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

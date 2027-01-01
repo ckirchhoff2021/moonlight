@@ -50,6 +50,7 @@ async def list_skills(
     ready_only: bool = False,
     cwd: str | None = None,
     workspace_only: bool = False,
+    active_only: bool = False,
 ) -> list[dict[str, Any]]:
     state = _state(request)
     skills = state.skills_scanner.list_skills(
@@ -60,6 +61,7 @@ async def list_skills(
         ready_only=ready_only,
         cwd=cwd,
         workspace_only=workspace_only,
+        active_only=active_only,
     )
     return [s.model_dump(mode="json") for s in skills]
 

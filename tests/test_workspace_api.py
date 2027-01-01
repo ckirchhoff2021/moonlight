@@ -126,8 +126,19 @@ def test_workspace_browse_tree_search_and_preview(tmp_path: Path) -> None:
         )
         assert raw_code.status_code == 403
 
-        # 10. Updating a session's workspace cwd persists cleanly
+        # 10. Codex standard: session workspace cwd is locked once created
         sess = tc.post("/api/v1/sessions", json={"title": "Test", "cwd": str(tmp_path)}).json()
-        patched = tc.patch(f"/api/v1/sessions/{sess['id']}", json={"cwd": str(proj)})
-        assert patched.status_code == 200
-        assert patched.json()["cwd"] == str(proj.resolve())
+        assert sess["cwd"] == str(tmp_path.resolve())
+
+        locked_resp = tc.patch(f"/api/v1/sessions/{sess['id']}", json={"cwd": str(proj)})
+        assert locked_resp.status_code == 400
+        assert "locked" in locked_resp.json()["detail"].lower()
+
+        # Idempotent PATCH with identical cwd + other field updates still succeed
+        same_resp = tc.patch(
+            f"/api/v1/sessions/{sess['id']}",
+            json={"title": "Renamed", "cwd": str(tmp_path)},
+        )
+        assert same_resp.status_code == 200
+        assert same_resp.json()["title"] == "Renamed"
+        assert same_resp.json()["cwd"] == str(tmp_path.resolve())

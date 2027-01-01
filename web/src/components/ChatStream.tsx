@@ -17,6 +17,8 @@ import {
   FolderPlus,
   Image as ImageIcon,
   Loader2,
+  Lock,
+  Plus,
   Maximize2,
   ShieldAlert,
   Sparkles,
@@ -495,8 +497,11 @@ export const ChatStream: React.FC = () => {
     injectToChat,
     activeSession,
     cwd,
+    skills,
     openNativeFolderPicker,
     setWorkspacePickerOpen,
+    openNewSessionModal,
+    setMountSkillModalOpen,
   } = useApp();
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -530,6 +535,7 @@ export const ChatStream: React.FC = () => {
         {/* Active Session Project Directory Banner */}
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2 rounded-2xl border px-3.5 py-2 ml-card">
           <div className="flex items-center gap-2 text-xs min-w-0 max-w-sm">
+            {activeSession && <Lock className="h-3 w-3 shrink-0 opacity-60" />}
             <FolderOpen className="h-4 w-4 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
             <span className="text-[11px] opacity-60 shrink-0">Project:</span>
             <span className="truncate font-mono text-[11px] font-medium" title={activeSession?.cwd || cwd}>
@@ -537,22 +543,49 @@ export const ChatStream: React.FC = () => {
             </span>
           </div>
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void openNativeFolderPicker()}
-              className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-95"
-              style={{ background: 'var(--ml-user-bubble)' }}
-            >
-              <FolderPlus className="h-3 w-3" />
-              <span>Choose Folder...</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setWorkspacePickerOpen(true)}
-              className="rounded-lg border px-2 py-1 text-[11px] font-medium ml-subtle hover:opacity-95"
-            >
-              Browse
-            </button>
+            {activeSession ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setMountSkillModalOpen(true)}
+                  className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-95"
+                  style={{ background: 'var(--ml-user-bubble)' }}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>
+                    Mount Skills ({skills.filter((s) => s.active_in_session).length})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openNewSessionModal()}
+                  className="flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium ml-subtle hover:opacity-95"
+                  title="Workspace is locked for this session; start a new session for another folder"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>New Session...</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void openNativeFolderPicker()}
+                  className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-95"
+                  style={{ background: 'var(--ml-user-bubble)' }}
+                >
+                  <FolderPlus className="h-3 w-3" />
+                  <span>Choose Folder...</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkspacePickerOpen(true)}
+                  className="rounded-lg border px-2 py-1 text-[11px] font-medium ml-subtle hover:opacity-95"
+                >
+                  Browse
+                </button>
+              </>
+            )}
           </div>
         </div>
         <div className="mt-6 grid max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2 text-left">

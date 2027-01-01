@@ -589,15 +589,18 @@ def test_codex_standard_skill_priority_mount_unmount_and_prompt(
     by_name = {s.name: s for s in skills}
     assert by_name["shared-skill"].source == "workspace"
     assert by_name["shared-skill"].in_workspace is True
+    assert by_name["shared-skill"].active_in_session is True
     assert "Project .agents override" in by_name["shared-skill"].description
     assert by_name["local-image-generator"].in_workspace is False
+    assert by_name["local-image-generator"].active_in_session is False
 
-    # Progressive disclosure system prompt includes both workspace and library sections
+    # Strict Codex standard: only active (workspace + user-global) skills enter system prompt;
+    # unmounted library skills (`research-cli`, `deep-mind`) are NOT auto-injected.
     prompt_block = scanner.build_skills_system_prompt(cwd=project_root)
     assert "<available_skills>" in prompt_block
     assert "Workspace Skills (active in current project):" in prompt_block
     assert "shared-skill" in prompt_block
-    assert "local-image-generator" in prompt_block
+    assert "local-image-generator" not in prompt_block
 
     # Mount & unmount via Daemon REST API
     app = create_app(config=cfg, paths=moonlight_paths, manage_lifecycle=False, start_idle_reaper=False)
@@ -614,8 +617,13 @@ def test_codex_standard_skill_priority_mount_unmount_and_prompt(
         mounted_path = project_root / ".agents" / "skills" / "local-image-generator"
         assert mounted_path.is_symlink()
         assert m_data["skill"]["in_workspace"] is True
+        assert m_data["skill"]["active_in_session"] is True
         assert m_data["skill"]["mounted_in_workspace"] is True
         assert m_data["skill"]["mount_type"] == "symlink"
+
+        # After mounting, the skill is now active in the system prompt
+        prompt_after_mount = scanner.build_skills_system_prompt(cwd=project_root)
+        assert "local-image-generator" in prompt_after_mount
 
         # GET /api/v1/skills?cwd=...&workspace_only=true reflects newly mounted skill
         ws_list = tc.get(
@@ -634,6 +642,7 @@ def test_codex_standard_skill_priority_mount_unmount_and_prompt(
         assert u_resp.status_code == 200
         assert not mounted_path.exists()
         assert (rc_root / "skills" / "local-image-generator" / "SKILL.md").is_file()
+        assert "local-image-generator" not in scanner.build_skills_system_prompt(cwd=project_root)
 
         # 3. Copy mode creates a real standalone directory copy
         c_resp = tc.post(
@@ -643,6 +652,22 @@ def test_codex_standard_skill_priority_mount_unmount_and_prompt(
         assert c_resp.status_code == 200
         assert mounted_path.is_dir() and not mounted_path.is_symlink()
         assert c_resp.json()["skill"]["mount_type"] == "copy"
+
+        # 4. Creating a session with mount_skills automatically mounts them into the session cwd
+        sess_proj = tmp_path / "fresh_session_project"
+        sess_proj.mkdir()
+        s_resp = tc.post(
+            "/api/v1/sessions",
+            json={
+                "title": "Mounted Session",
+                "cwd": str(sess_proj),
+                "mount_skills": ["local-image-generator"],
+                "mount_mode": "symlink",
+            },
+        )
+        assert s_resp.status_code == 200
+        assert (sess_proj / ".agents" / "skills" / "local-image-generator").is_symlink()
+        assert "local-image-generator" in scanner.build_skills_system_prompt(cwd=sess_proj)
 
 
 # ---------------------------------------------------------------------------

@@ -300,10 +300,17 @@ export const api = {
     }),
 
   // Skills & Studios & Testing
-  listSkills: async (opts?: { cwd?: string; workspaceOnly?: boolean }): Promise<SkillDTO[]> => {
+  listSkills: async (opts?: {
+    cwd?: string;
+    workspaceOnly?: boolean;
+    activeOnly?: boolean;
+    includeContent?: boolean;
+  }): Promise<SkillDTO[]> => {
     const qs = new URLSearchParams();
     if (opts?.cwd) qs.set('cwd', opts.cwd);
     if (opts?.workspaceOnly) qs.set('workspace_only', 'true');
+    if (opts?.activeOnly) qs.set('active_only', 'true');
+    if (opts?.includeContent === false) qs.set('include_content', 'false');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     const data = await request<SkillDTO[] | { skills: SkillDTO[] }>(`/api/v1/skills${suffix}`);
     return unwrapArray(data, 'skills');

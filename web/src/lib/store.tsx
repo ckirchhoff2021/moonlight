@@ -46,6 +46,10 @@ interface AppContextValue {
   setWorkspacePickerOpen: (v: boolean) => void;
   newSessionModalOpen: boolean;
   setNewSessionModalOpen: (v: boolean) => void;
+  newSessionInitialCwd: string | null;
+  openNewSessionModal: (initialCwd?: string) => void;
+  mountSkillModalOpen: boolean;
+  setMountSkillModalOpen: (v: boolean) => void;
   selectWorkspace: (path: string, opts?: { createNewSession?: boolean }) => Promise<void>;
   openNativeFolderPicker: (opts?: { createNewSession?: boolean }) => Promise<void>;
   sessions: SessionDTO[];
@@ -94,6 +98,8 @@ interface AppContextValue {
     cwd?: string;
     engine?: EngineKind;
     mode?: PermissionMode;
+    mount_skills?: string[];
+    mount_mode?: 'symlink' | 'copy';
   }) => Promise<SessionDTO | null>;
   deleteSessionById: (id: string) => Promise<void>;
   updateActiveSession: (patch: {
@@ -144,6 +150,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   const [newSessionModalOpen, setNewSessionModalOpen] = useState(false);
+  const [newSessionInitialCwd, setNewSessionInitialCwd] = useState<string | null>(null);
+  const [mountSkillModalOpen, setMountSkillModalOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionDTO[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [activeSession, setActiveSession] = useState<SessionDTO | null>(null);
@@ -304,8 +312,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [loadSessionDetail],
   );
 
+  const openNewSessionModal = useCallback((initialCwd?: string) => {
+    setNewSessionInitialCwd(initialCwd?.trim() || null);
+    setNewSessionModalOpen(true);
+  }, []);
+
   const createNewSession = useCallback(
-    async (opts?: { title?: string; cwd?: string; engine?: EngineKind; mode?: PermissionMode }) => {
+    async (opts?: {
+      title?: string;
+      cwd?: string;
+      engine?: EngineKind;
+      mode?: PermissionMode;
+      mount_skills?: string[];
+      mount_mode?: 'symlink' | 'copy';
+    }) => {
       try {
         const targetCwd = opts?.cwd || cwd;
         const created = await api.createSession({
@@ -314,6 +334,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           engine: opts?.engine || draftEngine,
           mode: opts?.mode || draftMode,
           model_override: draftModelOverride,
+          mount_skills: opts?.mount_skills,
+          mount_mode: opts?.mount_mode,
         });
         if (created.cwd) {
           setCwd(created.cwd);
@@ -330,13 +352,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setInspectorOpen(true);
         setInspectorTab('files');
         api.getSessionFiles(created.id).then(setSessionFiles).catch(() => {});
+        void refreshSkills(created.cwd || targetCwd);
         return created;
       } catch (err) {
         pushToast('error', err instanceof Error ? err.message : 'Failed to create session');
         return null;
       }
     },
-    [cwd, draftEngine, draftMode, draftModelOverride, pushToast, recordRecentWorkspace, refreshSessions],
+    [cwd, draftEngine, draftMode, draftModelOverride, pushToast, recordRecentWorkspace, refreshSessions, refreshSkills],
   );
 
   const deleteSessionById = useCallback(
@@ -922,7 +945,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const cleaned = nextPath.trim();
       if (!cleaned) return;
       const folderName = cleaned.split('/').filter(Boolean).pop() || cleaned;
-      setCwd(cleaned);
       recordRecentWorkspace(cleaned);
 
       if (opts?.createNewSession) {
@@ -936,24 +958,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       const sid = activeSessionIdRef.current;
       if (sid) {
-        try {
-          const updated = await api.updateSession(sid, { cwd: cleaned });
-          setActiveSession(updated);
-          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-          if (updated.cwd) {
-            setCwd(updated.cwd);
-            recordRecentWorkspace(updated.cwd);
-          }
-          api.getSessionFiles(sid).then(setSessionFiles).catch(() => {});
-          pushToast('success', `Workspace switched to ${folderName}`);
-        } catch (err) {
-          pushToast('error', err instanceof Error ? err.message : 'Failed to update session workspace');
+        if (activeSession?.cwd === cleaned) {
+          return;
         }
-      } else {
-        pushToast('success', `Workspace set to ${folderName}`);
+        // Codex standard: existing session cwd is locked; open New Session modal prefilled with target folder
+        openNewSessionModal(cleaned);
+        pushToast(
+          'info',
+          `Current session workspace is locked — configure a new session in "${folderName}"`,
+        );
+        return;
       }
+
+      setCwd(cleaned);
+      pushToast('success', `Workspace set to ${folderName}`);
     },
-    [createNewSession, pushToast, recordRecentWorkspace],
+    [activeSession?.cwd, createNewSession, openNewSessionModal, pushToast, recordRecentWorkspace],
   );
 
   const openNativeFolderPicker = useCallback(
@@ -982,7 +1002,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
     const onNewSession = () => {
-      setNewSessionModalOpen(true);
+      openNewSessionModal();
     };
     window.addEventListener('moonlight:workspace-selected', onWorkspace);
     window.addEventListener('moonlight:new-session-modal', onNewSession);
@@ -990,7 +1010,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener('moonlight:workspace-selected', onWorkspace);
       window.removeEventListener('moonlight:new-session-modal', onNewSession);
     };
-  }, [selectWorkspace]);
+  }, [openNewSessionModal, selectWorkspace]);
 
   return (
     <AppContext.Provider
@@ -1008,6 +1028,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setWorkspacePickerOpen,
         newSessionModalOpen,
         setNewSessionModalOpen,
+        newSessionInitialCwd,
+        openNewSessionModal,
+        mountSkillModalOpen,
+        setMountSkillModalOpen,
         selectWorkspace,
         openNativeFolderPicker,
         sessions,

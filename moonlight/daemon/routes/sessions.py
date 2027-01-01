@@ -63,6 +63,8 @@ class CreateSessionReq(BaseModel):
     engine: Literal["deepagents", "native"] | None = None
     mode: Literal["plan", "accept-edits", "auto"] | None = None
     model_override: str | None = None
+    mount_skills: list[str] = Field(default_factory=list)
+    mount_mode: Literal["symlink", "copy"] = "symlink"
 
 
 class UpdateSessionReq(BaseModel):
@@ -647,13 +649,37 @@ async def create_session(
 ) -> dict[str, Any]:
     state = _state_from_request(request)
     ensure_home_dirs(state.paths)
+    raw_cwd = (req.cwd or os.getcwd()).strip()
+    if raw_cwd.startswith("~"):
+        raw_cwd = os.path.expanduser(raw_cwd)
+    if os.path.isdir(raw_cwd):
+        raw_cwd = os.path.realpath(raw_cwd)
+
     rec = state.storage.create_session(
         title=req.title or "New Session",
-        cwd=req.cwd or os.getcwd(),
+        cwd=raw_cwd,
         engine=req.engine or state.config.runtime.default_engine,
         mode=req.mode or state.config.runtime.default_mode,
         model_override=req.model_override,
     )
+
+    if req.mount_skills and os.path.isdir(rec.cwd):
+        seen_names: set[str] = set()
+        for raw_name in req.mount_skills:
+            name = raw_name.strip()
+            if not name or name in seen_names:
+                continue
+            seen_names.add(name)
+            try:
+                state.skills_scanner.mount_skill_to_workspace(
+                    name,
+                    rec.cwd,
+                    mode=req.mount_mode,
+                )
+            except (FileExistsError, KeyError, FileNotFoundError, ValueError):
+                # Do not abort session creation if a skill is already local or missing
+                continue
+
     return _session_to_dto(rec)
 
 
@@ -750,7 +776,19 @@ async def update_session(
             raw_cwd = os.path.expanduser(raw_cwd)
         if os.path.isdir(raw_cwd):
             raw_cwd = os.path.realpath(raw_cwd)
-        kwargs["cwd"] = raw_cwd
+        existing_cwd = existing.cwd.strip()
+        if existing_cwd.startswith("~"):
+            existing_cwd = os.path.expanduser(existing_cwd)
+        if os.path.isdir(existing_cwd):
+            existing_cwd = os.path.realpath(existing_cwd)
+        if raw_cwd != existing_cwd:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Session workspace directory (cwd) is locked once created. "
+                    "Start a new session to work in another folder."
+                ),
+            )
     if "engine" in req.model_fields_set and req.engine is not None:
         kwargs["engine"] = req.engine
     if "mode" in req.model_fields_set and req.mode is not None:

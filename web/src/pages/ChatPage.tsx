@@ -6,6 +6,7 @@ import {
   Cpu,
   FolderOpen,
   Loader2,
+  Lock,
   Minimize2,
   PanelRightClose,
   PanelRightOpen,
@@ -55,6 +56,7 @@ export const ChatPage: React.FC = () => {
     draftModelOverride,
     providers,
     services,
+    skills,
     routing,
     wsConnected,
     cwd,
@@ -62,6 +64,7 @@ export const ChatPage: React.FC = () => {
     setInspectorOpen,
     setInspectorTab,
     setWorkspacePickerOpen,
+    setMountSkillModalOpen,
     updateActiveSession,
     compactActiveSession,
     refreshServicesAndMemory,
@@ -224,6 +227,15 @@ export const ChatPage: React.FC = () => {
     }
   };
 
+  const activeSkillsCount = useMemo(
+    () => skills.filter((s) => s.active_in_session).length,
+    [skills],
+  );
+  const workspaceSkillsCount = useMemo(
+    () => skills.filter((s) => s.in_workspace).length,
+    [skills],
+  );
+
   return (
     <div className="flex h-full flex-1 flex-col overflow-hidden">
       {/* Top Bar */}
@@ -232,15 +244,45 @@ export const ChatPage: React.FC = () => {
           <h1 className="truncate text-sm font-semibold tracking-tight max-w-[160px] sm:max-w-[220px]">
             {activeSession?.title || 'New Chat'}
           </h1>
+          {activeSession ? (
+            <button
+              type="button"
+              onClick={() => {
+                setInspectorTab('files');
+                setInspectorOpen(true);
+              }}
+              title={`Locked Session Workspace: ${activeSession.cwd}\n(Workspace directory is locked once a session is created. Start a new session to work in another folder.)`}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-mono ml-subtle hover:opacity-95 transition-opacity max-w-[210px]"
+            >
+              <Lock className="h-2.5 w-2.5 shrink-0 opacity-60" />
+              <FolderOpen className="h-3 w-3 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
+              <span className="truncate">
+                {activeSession.cwd.split('/').filter(Boolean).pop() || activeSession.cwd}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setWorkspacePickerOpen(true)}
+              title={`Default Project Directory: ${cwd} (click to choose before starting session)`}
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-mono ml-subtle hover:opacity-95 transition-opacity max-w-[200px]"
+            >
+              <FolderOpen className="h-3 w-3 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
+              <span className="truncate">
+                {cwd.split('/').filter(Boolean).pop() || cwd}
+              </span>
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => setWorkspacePickerOpen(true)}
-            title={`Session Project Directory: ${activeSession?.cwd || cwd} (click to change)`}
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-mono ml-subtle hover:opacity-95 transition-opacity max-w-[200px]"
+            onClick={() => setMountSkillModalOpen(true)}
+            title={`Active skills for this session: ${workspaceSkillsCount} project + ${Math.max(0, activeSkillsCount - workspaceSkillsCount)} user global. Click to mount skills from library into .agents/skills/`}
+            className="hidden sm:inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium ml-subtle hover:opacity-95 transition-opacity"
           >
-            <FolderOpen className="h-3 w-3 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
-            <span className="truncate">
-              {(activeSession?.cwd || cwd).split('/').filter(Boolean).pop() || (activeSession?.cwd || cwd)}
+            <Sparkles className="h-3 w-3 text-emerald-500" />
+            <span>Skills</span>
+            <span className="rounded px-1 py-0.2 font-mono text-[10px] ml-accent-soft">
+              {activeSkillsCount}
             </span>
           </button>
           <button

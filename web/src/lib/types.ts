@@ -75,6 +75,8 @@ export interface CreateSessionReq {
   engine?: EngineKind;
   mode?: PermissionMode;
   model_override?: string | null;
+  mount_skills?: string[];
+  mount_mode?: 'symlink' | 'copy';
 }
 
 export interface UpdateSessionReq {
@@ -335,6 +337,7 @@ export interface SkillDTO {
   content_md?: string;
   tags?: string[];
   in_workspace?: boolean;
+  active_in_session?: boolean;
   mounted_in_workspace?: boolean;
   mount_type?: 'symlink' | 'copy' | 'local' | null;
   workspace_path?: string | null;

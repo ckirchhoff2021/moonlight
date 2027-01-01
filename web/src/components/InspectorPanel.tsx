@@ -3,6 +3,7 @@ import {
   BookOpen,
   Brain,
   FileDiff,
+  Globe,
   Link2,
   ListTodo,
   Package,
@@ -16,7 +17,6 @@ import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import type { KBCitation, MemoryDTO } from '../lib/types';
 import { ArtifactPreview } from './ArtifactPreview';
-import { MountSkillModal } from './MountSkillModal';
 import { WorkspaceFilesPanel } from './WorkspaceFilesPanel';
 
 export const InspectorPanel: React.FC = () => {
@@ -35,14 +35,18 @@ export const InspectorPanel: React.FC = () => {
     streamTurn,
     cwd,
     setPage,
+    setMountSkillModalOpen,
     injectToChat,
     pushToast,
   } = useApp();
 
   const [contextMemories, setContextMemories] = useState<MemoryDTO[]>([]);
   const [loadingMemories, setLoadingMemories] = useState(false);
-  const [mountModalOpen, setMountModalOpen] = useState(false);
   const workspaceSkills = useMemo(() => skills.filter((s) => s.in_workspace), [skills]);
+  const userGlobalSkills = useMemo(
+    () => skills.filter((s) => !s.in_workspace && s.active_in_session),
+    [skills],
+  );
 
   const loadMemories = async () => {
     setLoadingMemories(true);
@@ -239,31 +243,31 @@ export const InspectorPanel: React.FC = () => {
               </div>
             </div>
 
-            {/* Workspace Skills (Codex .agents/skills standard) */}
+            {/* Active Session Skills (Codex .agents/skills standard) */}
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
                   <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
-                  Workspace Skills ({workspaceSkills.length})
+                  Active Skills ({workspaceSkills.length + userGlobalSkills.length})
                 </span>
                 <button
                   type="button"
-                  onClick={() => setMountModalOpen(true)}
+                  onClick={() => setMountSkillModalOpen(true)}
                   className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ml-accent-soft hover:opacity-90"
                 >
                   <Plus className="h-3 w-3" />
                   Mount Skill
                 </button>
               </div>
-              {workspaceSkills.length === 0 ? (
+              {workspaceSkills.length === 0 && userGlobalSkills.length === 0 ? (
                 <div className="rounded-xl border border-dashed p-3 text-[11px] opacity-70 ml-subtle space-y-2">
                   <div>
-                    No skills in this project workspace yet. Mount skills from the library into{' '}
+                    No active skills in this project yet. Library skills are not loaded until mounted into{' '}
                     <code className="font-mono">.agents/skills/</code>.
                   </div>
                   <button
                     type="button"
-                    onClick={() => setMountModalOpen(true)}
+                    onClick={() => setMountSkillModalOpen(true)}
                     className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white"
                     style={{ background: 'var(--ml-user-bubble)' }}
                   >
@@ -275,8 +279,8 @@ export const InspectorPanel: React.FC = () => {
                 <div className="space-y-1.5">
                   {workspaceSkills.map((sk) => (
                     <div
-                      key={sk.name}
-                      className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ml-subtle"
+                      key={`ws_${sk.name}`}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/20 px-2.5 py-1.5 text-xs ml-subtle"
                     >
                       <button
                         type="button"
@@ -288,6 +292,25 @@ export const InspectorPanel: React.FC = () => {
                       </button>
                       <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-500">
                         {sk.mount_type || 'local'}
+                      </span>
+                    </div>
+                  ))}
+                  {userGlobalSkills.map((sk) => (
+                    <div
+                      key={`glb_${sk.name}`}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-sky-500/20 px-2.5 py-1.5 text-xs ml-subtle"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => injectToChat(`@skill:${sk.name} `)}
+                        className="flex items-center gap-1.5 truncate text-left font-mono text-[11px] font-medium hover:underline"
+                        title={`User global skill (${sk.source_dir || sk.source}): ${sk.description}`}
+                      >
+                        <Globe className="h-3 w-3 shrink-0 text-sky-400" />
+                        <span className="truncate">{sk.name}</span>
+                      </button>
+                      <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-400">
+                        global
                       </span>
                     </div>
                   ))}
@@ -365,7 +388,6 @@ export const InspectorPanel: React.FC = () => {
           </div>
         )}
       </div>
-      <MountSkillModal open={mountModalOpen} onClose={() => setMountModalOpen(false)} />
     </aside>
   );
 };
