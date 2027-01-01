@@ -333,6 +333,12 @@ export const api = {
     const qs = mount ? `?mount=${encodeURIComponent(mount)}` : '';
     return request<{ mount?: string; notes: KBIndexNote[]; index_markdown?: string }>(`/api/v1/kb/index${qs}`);
   },
+  kbAssetUrl: (assetPath: string, notePath?: string, mount?: string) => {
+    const qs = new URLSearchParams({ path: assetPath });
+    if (notePath) qs.set('note_path', notePath);
+    if (mount) qs.set('mount', mount);
+    return `/api/v1/kb/asset?${qs.toString()}`;
+  },
   searchKB: (query: string, mount?: string, top_k = 10) =>
     request<{ hits: KBSearchHit[]; mode?: string }>('/api/v1/kb/search', {
       method: 'POST',

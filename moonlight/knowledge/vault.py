@@ -7,6 +7,7 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import yaml
 
@@ -89,6 +90,28 @@ def _safe_resolve_inside(root: Path, rel_path: str) -> Path:
     if candidate != resolved_root and not candidate.is_relative_to(resolved_root):
         raise PermissionError(f"Path escapes KB mount root: {rel_path}")
     return candidate
+
+
+_ALLOWED_KB_ASSET_EXTS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".svg",
+    ".bmp",
+    ".ico",
+    ".avif",
+    ".mp4",
+    ".webm",
+    ".mov",
+    ".mp3",
+    ".wav",
+    ".m4a",
+    ".ogg",
+    ".flac",
+    ".pdf",
+}
 
 
 class KnowledgeEngine:
@@ -558,3 +581,79 @@ class KnowledgeEngine:
             "diagrams": diagrams,
             "skip_dirs": sorted(SKIP_DIRS),
         }
+
+    def resolve_asset(
+        self,
+        asset_path: str,
+        *,
+        note_path: str | None = None,
+        mount_name: str | None = None,
+    ) -> Path:
+        """Resolve an image/media asset referenced inside an Obsidian note safely within the vault."""
+        _, root = self._mount_root(mount_name)
+        if "\x00" in asset_path or (note_path and "\x00" in note_path):
+            raise ValueError("Asset path must not contain null bytes")
+
+        cleaned = unquote(asset_path).strip().removeprefix("file://")
+        # Strip optional Obsidian anchor/query suffix
+        cleaned = cleaned.split("#", 1)[0].split("?", 1)[0].strip()
+        if not cleaned:
+            raise FileNotFoundError("Empty asset path")
+
+        def _validate_asset(cand: Path) -> Path:
+            resolved = cand.resolve()
+            if resolved != root and not resolved.is_relative_to(root):
+                raise PermissionError(f"Asset path escapes KB mount root: {asset_path}")
+            name_lower = resolved.name.lower()
+            if name_lower == ".env" or name_lower.startswith(".env."):
+                raise PermissionError("Forbidden: sensitive .env file access denied")
+            if resolved.suffix.lower() not in _ALLOWED_KB_ASSET_EXTS:
+                raise PermissionError(
+                    f"Forbidden: unsupported KB asset type '{resolved.suffix.lower()}'"
+                )
+            return resolved
+
+        candidates: list[Path] = []
+        raw_p = Path(cleaned)
+        if raw_p.is_absolute():
+            candidates.append(raw_p)
+        else:
+            # 1. Resolve relative to current note's folder (standard Markdown & Obsidian)
+            if note_path and note_path.strip():
+                note_file = _safe_resolve_inside(root, note_path.strip())
+                candidates.append(note_file.parent / cleaned)
+            # 2. Resolve relative to vault root
+            candidates.append(root / cleaned.lstrip("/"))
+
+        for cand in candidates:
+            resolved = cand.resolve()
+            if resolved != root and not resolved.is_relative_to(root):
+                raise PermissionError(f"Asset path escapes KB mount root: {asset_path}")
+            if resolved.is_file():
+                return _validate_asset(resolved)
+
+        # 3. Obsidian shortest-path wikilink fallback (search by basename inside vault)
+        target_name = Path(cleaned).name
+        if target_name and Path(target_name).suffix.lower() in _ALLOWED_KB_ASSET_EXTS:
+            note_parent = (
+                _safe_resolve_inside(root, note_path.strip()).parent
+                if note_path and note_path.strip()
+                else root
+            )
+            matches: list[Path] = []
+            for p in root.rglob(target_name):
+                if any(part in SKIP_DIRS for part in p.relative_to(root).parts):
+                    continue
+                if p.is_file():
+                    matches.append(p)
+            if matches:
+                # Prefer an asset sharing the longest common path with the current note
+                matches.sort(
+                    key=lambda m: (
+                        0 if m.is_relative_to(note_parent) else 1,
+                        len(m.parts),
+                    )
+                )
+                return _validate_asset(matches[0])
+
+        raise FileNotFoundError(f"KB asset not found: {asset_path}")

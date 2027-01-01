@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import inspect
+import mimetypes
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from moonlight.config import KBMountConfig
@@ -148,6 +150,31 @@ async def read_kb_note(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/api/v1/kb/asset")
+async def get_kb_asset(
+    request: Request,
+    path: str,
+    note_path: str | None = None,
+    mount: str | None = None,
+) -> FileResponse:
+    """Serve an image or media asset referenced by an Obsidian Knowledge Base note."""
+    state = _state(request)
+    _validate_rel_path(path)
+    if note_path:
+        _validate_rel_path(note_path)
+    try:
+        target = state.kb_engine.resolve_asset(path, note_path=note_path, mount_name=mount)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (FileNotFoundError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+    return FileResponse(path=str(target), media_type=media_type, filename=target.name)
 
 
 @router.post("/api/v1/kb/reindex")

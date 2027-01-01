@@ -93,7 +93,7 @@ SLASH_WORKFLOWS: tuple[SlashWorkflowSpec, ...] = (
             "You are acting as the **Teamwork Coordinator (`/teamwork`)** orchestrating a structured multi-role engineering effort.\n"
             "Follow this coordination protocol:\n"
             "1. **Workstream Decomposition**: Split the task into clear, non-overlapping roles/workstreams (e.g. Codebase Researcher/Architect, Backend Implementer, Frontend/UI Implementer, QA Verifier).\n"
-            "2. **Delegation & Parallelism**: Where subagent tools or external CLIs (`dispatch_cli_task`, e.g. `codex`, `agy`, `mas`, `media-cli`) are available and appropriate for independent slices, delegate cleanly with explicit ownership and acceptance criteria; otherwise execute each role's phase systematically with clear phase boundaries.\n"
+            "2. **Delegation & Parallelism**: Where subagent tools or external CLIs (`dispatch_cli_task`, e.g. `codex`, `agy`, `hermes`, `media-cli`) are available and appropriate for independent slices, delegate cleanly with explicit ownership and acceptance criteria; otherwise execute each role's phase systematically with clear phase boundaries.\n"
             "3. **Integration & Conflict Check**: Reconcile interfaces, types, and contracts across all workstreams.\n"
             "4. **Independent Verification Gate**: Act as an adversarial verifier at the end — run full tests, typechecks, and linters, fix any regressions, and deliver a unified Team Summary report."
         ),

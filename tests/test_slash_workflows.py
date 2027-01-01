@@ -58,7 +58,7 @@ def test_slash_workflow_expansion_and_runtime_overrides() -> None:
     assert goal_exp.effective_max_turns >= 40
     assert "Autonomous Goal Mode" in goal_exp.effective_prompt
 
-    # /teamwork (and alias /swarm) boosts max_turns and injects coordinator protocol
+    # /teamwork (and alias /swarm) boosts max_turns, includes hermes, and omits mas
     tw_exp = expand_slash_workflow(
         "/swarm Refactor backend & frontend in parallel",
         current_mode="accept-edits",
@@ -68,6 +68,8 @@ def test_slash_workflow_expansion_and_runtime_overrides() -> None:
     assert tw_exp.spec.name == "teamwork"
     assert tw_exp.effective_max_turns >= 32
     assert "Teamwork Coordinator" in tw_exp.effective_prompt
+    assert "hermes" in tw_exp.effective_prompt
+    assert "`mas`" not in tw_exp.effective_prompt
 
     # /review with no args defaults to uncommitted workspace diff review in read-only mode
     rev_exp = expand_slash_workflow(
@@ -170,3 +172,59 @@ def test_tui_passes_workflow_slash_commands_through() -> None:
     )
     assert handled2 is True
     assert prompt2 == "/teamwork Build docs and tests"
+
+
+def test_kb_asset_image_resolution_and_security(tmp_path: Path) -> None:
+    """Verify /api/v1/kb/asset serves relative, vault-root, and Obsidian wikilink images safely."""
+    from moonlight.config import KBMountConfig
+
+    vault = tmp_path / "vault"
+    note_dir = vault / "research" / "03_RL_Survey"
+    media_dir = note_dir / "assets" / "media"
+    media_dir.mkdir(parents=True)
+    (note_dir / "survey.md").write_text("![diagram](assets/media/图1.png)\n", encoding="utf-8")
+    (media_dir / "图1.png").write_bytes(b"\x89PNG\r\n\x1a\nchart-bytes")
+    (vault / ".env").write_text("SECRET=1\n", encoding="utf-8")
+
+    rc_root = tmp_path / "research-cli"
+    (rc_root / "outputs").mkdir(parents=True)
+    paths = MoonlightPaths.from_env(tmp_path / "moonlight_home")
+    cfg = MoonlightConfig(
+        research_cli_root=rc_root,
+        outputs_root=rc_root / "outputs",
+        kb_mounts=[KBMountConfig(name="test-vault", path=str(vault), is_default=True)],
+    )
+    app = create_app(config=cfg, paths=paths, manage_lifecycle=False, start_idle_reaper=False)
+
+    with TestClient(app) as tc:
+        # 1. Note-relative path with Chinese filename
+        r1 = tc.get(
+            "/api/v1/kb/asset",
+            params={
+                "path": "assets/media/图1.png",
+                "note_path": "research/03_RL_Survey/survey.md",
+                "mount": "test-vault",
+            },
+        )
+        assert r1.status_code == 200
+        assert r1.headers["content-type"].startswith("image/png")
+        assert r1.content == b"\x89PNG\r\n\x1a\nchart-bytes"
+
+        # 2. Obsidian wikilink basename fallback (`![[图1.png]]`)
+        r2 = tc.get(
+            "/api/v1/kb/asset",
+            params={
+                "path": "图1.png",
+                "note_path": "research/03_RL_Survey/survey.md",
+                "mount": "test-vault",
+            },
+        )
+        assert r2.status_code == 200
+        assert r2.content == b"\x89PNG\r\n\x1a\nchart-bytes"
+
+        # 3. Path traversal and .env strictly blocked with 403
+        r3 = tc.get("/api/v1/kb/asset", params={"path": "../../etc/passwd", "mount": "test-vault"})
+        assert r3.status_code == 403
+
+        r4 = tc.get("/api/v1/kb/asset", params={"path": ".env", "mount": "test-vault"})
+        assert r4.status_code == 403
