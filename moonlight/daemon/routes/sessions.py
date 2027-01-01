@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 from moonlight.config import ensure_home_dirs, redact_secrets
 from moonlight.daemon.state import ActiveSessionTurn, DaemonState
+from moonlight.dispatch.parsers import discover_extra_output_roots, extract_artifacts_from_text
 from moonlight.events import EventType, MoonlightEvent
 from moonlight.runtime.approval import ApprovalFSM
 from moonlight.runtime.compact import compact_messages
@@ -177,9 +178,45 @@ async def _consume_turn_stream(
     thinking_parts: list[str] = []
     tools_by_id: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
+    emitted_artifact_paths: set[str] = set()
     model_used = active_turn.ctx.model_override or ""
     paused_for_approval = False
     terminal_event: MoonlightEvent | None = None
+
+    extra_output_roots = discover_extra_output_roots()
+
+    async def _capture_media_artifacts_from_text(raw_text: str) -> None:
+        if not raw_text:
+            return
+        found = extract_artifacts_from_text(
+            raw_text,
+            base_cwd=active_turn.ctx.cwd,
+            outputs_root=state.config.outputs_root,
+            extra_roots=extra_output_roots,
+            existing_only=True,
+        )
+        for item in found:
+            if item.kind not in {"image", "audio", "video"}:
+                continue
+            if item.path in emitted_artifact_paths:
+                continue
+            emitted_artifact_paths.add(item.path)
+            rec = state.storage.create_artifact(
+                session_id=session_id,
+                kind=item.kind,
+                path=item.path,
+                mime_type=item.mime_type,
+                title=item.title or Path(item.path).name,
+                metadata={**item.metadata, "turn_id": turn_id},
+            )
+            art_ev = MoonlightEvent(
+                session_id=session_id,
+                turn_id=turn_id,
+                type=EventType.ARTIFACT_CREATED,
+                data={"artifact": rec.model_dump(mode="json")},
+            )
+            await _emit_session_event(state, engine, art_ev)
+            _persist_event(state, art_ev)
 
     try:
         async for ev in stream:
@@ -232,6 +269,8 @@ async def _consume_turn_stream(
                 EventType.TOOL_APPROVED,
             }:
                 _record_tool_in_map(tools_by_id, ev)
+                if ev.type == EventType.TOOL_COMPLETED and ev.data.get("output"):
+                    await _capture_media_artifacts_from_text(str(ev.data["output"]))
             elif ev.type == EventType.TOOL_APPROVAL_REQUIRED:
                 _record_tool_in_map(tools_by_id, ev)
                 aid = str(ev.data.get("approval_id") or uuid.uuid4().hex)
@@ -252,6 +291,7 @@ async def _consume_turn_stream(
                 if isinstance(art, dict) and art.get("path"):
                     aid = art.get("id")
                     if not (aid and state.storage.get_artifact(str(aid))):
+                        emitted_artifact_paths.add(str(art["path"]))
                         art_meta = dict(art.get("metadata") or {})
                         art_meta.setdefault("turn_id", turn_id)
                         state.storage.create_artifact(
@@ -269,6 +309,8 @@ async def _consume_turn_stream(
             final_text = "".join(text_parts)
             final_thinking = "".join(thinking_parts)
             tool_list = list(tools_by_id.values())
+            if final_text:
+                await _capture_media_artifacts_from_text(final_text)
             if final_text or final_thinking or tool_list:
                 state.storage.add_message(
                     session_id,
@@ -989,29 +1031,35 @@ async def ws_session(ws: WebSocket, session_id: str) -> None:
                 pass
 
 
-@router.get("/api/v1/artifacts/{artifact_id}/content")
-async def get_artifact_content(request: Request, artifact_id: str) -> FileResponse:
-    state = _state_from_request(request)
-    artifact = state.storage.get_artifact(artifact_id)
-    if artifact is None:
-        raise HTTPException(status_code=404, detail=f"Artifact not found: {artifact_id}")
-
-    target = Path(os.path.realpath(artifact.path))
-    home_root = Path(os.path.realpath(state.paths.home))
+def _allowed_content_roots(state: DaemonState, session_id: str | None = None) -> list[Path]:
     outputs_root = Path(os.path.realpath(state.config.outputs_root.expanduser()))
-
-    allowed_roots: list[Path] = [
+    roots: list[Path] = [
         outputs_root,
         Path(os.path.realpath(state.paths.attachments_dir)),
         Path(os.path.realpath(state.paths.evolution_dir)),
         Path(os.path.realpath(state.paths.logs_dir)),
+        *discover_extra_output_roots(),
     ]
-    if artifact.session_id:
-        sess = state.storage.get_session(artifact.session_id)
+    if session_id:
+        sess = state.storage.get_session(session_id)
         if sess is not None and sess.cwd:
-            allowed_roots.append(Path(os.path.realpath(Path(sess.cwd).expanduser())))
+            roots.append(Path(os.path.realpath(Path(sess.cwd).expanduser())))
+    return roots
 
-    # Explicitly block sensitive internal files inside MOONLIGHT_HOME even if cwd overlaps
+
+def _assert_safe_content_target(
+    state: DaemonState,
+    raw_path: str,
+    *,
+    session_id: str | None = None,
+    include_all_session_cwds: bool = False,
+) -> Path:
+    target = Path(os.path.realpath(os.path.expanduser(raw_path)))
+    home_root = Path(os.path.realpath(state.paths.home))
+
+    # Explicitly block sensitive internal files inside MOONLIGHT_HOME or .env anywhere
+    if target.name == ".env" or target.name.startswith(".env."):
+        raise HTTPException(status_code=403, detail="Forbidden: access to .env files is denied")
     if (target == home_root or target.is_relative_to(home_root)) and (
         target.name in {".env", "config.toml", "daemon.pid"}
         or target.name.startswith(("moonlight.db", "checkpoints.db"))
@@ -1021,6 +1069,12 @@ async def get_artifact_content(request: Request, artifact_id: str) -> FileRespon
             detail="Forbidden: access to internal Moonlight configuration or database files is denied",
         )
 
+    allowed_roots = _allowed_content_roots(state, session_id=session_id)
+    if include_all_session_cwds:
+        for sess in state.storage.list_sessions(include_archived=True):
+            if sess.cwd:
+                allowed_roots.append(Path(os.path.realpath(Path(sess.cwd).expanduser())))
+
     if not any(target == root or target.is_relative_to(root) for root in allowed_roots):
         raise HTTPException(
             status_code=403,
@@ -1029,10 +1083,50 @@ async def get_artifact_content(request: Request, artifact_id: str) -> FileRespon
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"Artifact file not found on disk: {target}")
+    return target
 
+
+@router.get("/api/v1/artifacts/{artifact_id}/content")
+async def get_artifact_content(request: Request, artifact_id: str) -> FileResponse:
+    state = _state_from_request(request)
+    artifact = state.storage.get_artifact(artifact_id)
+    if artifact is None:
+        raise HTTPException(status_code=404, detail=f"Artifact not found: {artifact_id}")
+
+    target = _assert_safe_content_target(state, artifact.path, session_id=artifact.session_id)
     media_type = (
         artifact.mime_type
         or mimetypes.guess_type(target.name)[0]
         or "application/octet-stream"
     )
+    return FileResponse(path=str(target), media_type=media_type, filename=target.name)
+
+
+_PREVIEW_MEDIA_EXTS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".svg",
+    ".bmp",
+    ".wav",
+    ".mp3",
+    ".m4a",
+    ".ogg",
+    ".flac",
+    ".mp4",
+    ".webm",
+    ".mov",
+}
+
+
+@router.get("/api/v1/media/preview")
+async def get_local_media_preview(request: Request, path: str) -> FileResponse:
+    """Serve safe inline previews for generated local image/audio/video files referenced in chat."""
+    state = _state_from_request(request)
+    target = _assert_safe_content_target(state, path, include_all_session_cwds=True)
+    if target.suffix.lower() not in _PREVIEW_MEDIA_EXTS:
+        raise HTTPException(status_code=403, detail="Forbidden: only media files can be previewed via this endpoint")
+    media_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
     return FileResponse(path=str(target), media_type=media_type, filename=target.name)

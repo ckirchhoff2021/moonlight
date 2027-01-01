@@ -161,8 +161,9 @@ export const api = {
       },
     ),
 
-  // Artifacts
+  // Artifacts & Local Media Previews
   artifactContentUrl: (artifactId: string) => `/api/v1/artifacts/${encodeURIComponent(artifactId)}/content`,
+  mediaPreviewUrl: (filePath: string) => `/api/v1/media/preview?path=${encodeURIComponent(filePath)}`,
 
   // Providers & Routing
   listProviders: async (): Promise<ProviderDTO[]> => {

@@ -207,18 +207,48 @@ def _normalize_candidate_path(
     return Path(_realpath(expanded))
 
 
+def discover_extra_output_roots() -> list[Path]:
+    """Discover safe local media CLI output directories (e.g. media-cli/outputs)."""
+    roots: list[Path] = []
+    candidates = [
+        Path.home() / ".local" / "bin" / "media-cli",
+        Path("/Users/chenxiang/Downloads/Git/deep-mind/media-cli/outputs"),
+    ]
+    for cand in candidates:
+        try:
+            if cand.name == "media-cli" and cand.exists():
+                real_bin = Path(os.path.realpath(str(cand)))
+                # .../media-cli/bin/media-cli -> .../media-cli/outputs
+                out_dir = real_bin.parent.parent / "outputs"
+                if out_dir.is_dir():
+                    roots.append(Path(os.path.realpath(str(out_dir))))
+            elif cand.is_dir():
+                roots.append(Path(os.path.realpath(str(cand))))
+        except OSError:
+            continue
+    dedup: list[Path] = []
+    seen: set[str] = set()
+    for r in roots:
+        s = str(r)
+        if s not in seen:
+            seen.add(s)
+            dedup.append(r)
+    return dedup
+
+
 def is_artifact_path_allowed(
     path: str | Path,
     *,
     base_cwd: Path | None = None,
     outputs_root: Path | None = None,
+    extra_roots: list[Path] | None = None,
 ) -> bool:
-    """Return True iff `os.path.realpath(path)` is non-sensitive and inside `outputs_root` or `base_cwd`."""
+    """Return True iff `os.path.realpath(path)` is non-sensitive and inside allowed roots."""
     real = _realpath(path)
     if _is_sensitive_path(real):
         return False
 
-    if base_cwd is None and outputs_root is None:
+    if base_cwd is None and outputs_root is None and not extra_roots:
         return True
 
     roots: list[str] = []
@@ -226,6 +256,9 @@ def is_artifact_path_allowed(
         roots.append(_realpath(base_cwd))
     if outputs_root is not None:
         roots.append(_realpath(outputs_root))
+    if extra_roots:
+        for r in extra_roots:
+            roots.append(_realpath(r))
 
     return any(_is_under_realpath(real, root) for root in roots)
 
@@ -235,8 +268,11 @@ def _is_within_roots(
     *,
     base_cwd: Path | None = None,
     outputs_root: Path | None = None,
+    extra_roots: list[Path] | None = None,
 ) -> bool:
-    return is_artifact_path_allowed(path, base_cwd=base_cwd, outputs_root=outputs_root)
+    return is_artifact_path_allowed(
+        path, base_cwd=base_cwd, outputs_root=outputs_root, extra_roots=extra_roots
+    )
 
 
 def _dedupe_artifacts(items: list[ExtractedArtifact]) -> list[ExtractedArtifact]:
@@ -255,6 +291,7 @@ def extract_artifacts_from_json(
     *,
     base_cwd: Path | None = None,
     outputs_root: Path | None = None,
+    extra_roots: list[Path] | None = None,
 ) -> list[ExtractedArtifact]:
     """Extract normalized artifacts from JSON payload (`artifacts[]` and common path keys)."""
     found: list[ExtractedArtifact] = []
@@ -265,7 +302,7 @@ def extract_artifacts_from_json(
         if isinstance(entry, str) and entry.strip():
             norm = _normalize_candidate_path(entry.strip(), base_cwd=base_cwd)
             if not is_artifact_path_allowed(
-                norm, base_cwd=base_cwd, outputs_root=outputs_root
+                norm, base_cwd=base_cwd, outputs_root=outputs_root, extra_roots=extra_roots
             ):
                 return
             kind, mime = infer_mime_and_kind(norm)
@@ -283,7 +320,7 @@ def extract_artifacts_from_json(
             if isinstance(raw, str) and raw.strip():
                 norm = _normalize_candidate_path(raw.strip(), base_cwd=base_cwd)
                 if not is_artifact_path_allowed(
-                    norm, base_cwd=base_cwd, outputs_root=outputs_root
+                    norm, base_cwd=base_cwd, outputs_root=outputs_root, extra_roots=extra_roots
                 ):
                     return
                 kind, mime = infer_mime_and_kind(
@@ -342,9 +379,10 @@ def extract_artifacts_from_text(
     *,
     base_cwd: Path | None = None,
     outputs_root: Path | None = None,
+    extra_roots: list[Path] | None = None,
     existing_only: bool = False,
 ) -> list[ExtractedArtifact]:
-    """Regex-match file paths in stdout/stderr inside `outputs_root` or `cwd`."""
+    """Regex-match file paths in stdout/stderr inside allowed output/workspace roots."""
     if not text:
         return []
 
@@ -352,7 +390,9 @@ def extract_artifacts_from_text(
     for match in _ABS_OR_REL_PATH_RE.finditer(text):
         raw_path = match.group(1).strip()
         norm = _normalize_candidate_path(raw_path, base_cwd=base_cwd)
-        if not _is_within_roots(norm, base_cwd=base_cwd, outputs_root=outputs_root):
+        if not _is_within_roots(
+            norm, base_cwd=base_cwd, outputs_root=outputs_root, extra_roots=extra_roots
+        ):
             continue
         if existing_only and not norm.is_file():
             continue
@@ -409,12 +449,13 @@ def parse_media_cli_json(
     *,
     base_cwd: Path | None = None,
     outputs_root: Path | None = None,
+    extra_roots: list[Path] | None = None,
 ) -> ParsedOutput:
     """Parse `media-cli --json` envelope `{ok, command, artifacts, data, error}`."""
     payload = _extract_last_json_object(raw_text)
     if payload is None:
         text_artifacts = extract_artifacts_from_text(
-            raw_text, base_cwd=base_cwd, outputs_root=outputs_root
+            raw_text, base_cwd=base_cwd, outputs_root=outputs_root, extra_roots=extra_roots
         )
         return ParsedOutput(
             ok=False,
@@ -449,10 +490,10 @@ def parse_media_cli_json(
         summary = f"{cmd_name}: {'ok' if ok else (error or 'failed')}"
 
     json_artifacts = extract_artifacts_from_json(
-        payload, base_cwd=base_cwd, outputs_root=outputs_root
+        payload, base_cwd=base_cwd, outputs_root=outputs_root, extra_roots=extra_roots
     )
     text_artifacts = extract_artifacts_from_text(
-        raw_text, base_cwd=base_cwd, outputs_root=outputs_root
+        raw_text, base_cwd=base_cwd, outputs_root=outputs_root, extra_roots=extra_roots
     )
     all_artifacts = _dedupe_artifacts([*json_artifacts, *text_artifacts])
 

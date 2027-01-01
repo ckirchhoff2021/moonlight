@@ -569,7 +569,7 @@ export const Composer: React.FC = () => {
           void handleUploadFiles(e.dataTransfer.files);
         }
       }}
-      className="relative border-t bg-white/80 px-4 py-3 backdrop-blur dark:bg-[#0c0f16]/90 md:px-8"
+      className="relative border-t bg-white/80 px-4 py-3 backdrop-blur dark:bg-[#0c0f16]/90"
     >
       {dragOver && (
         <div className="absolute inset-2 z-30 flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-indigo-500 bg-indigo-500/10 text-xs font-medium text-indigo-600 dark:text-indigo-300">
@@ -578,7 +578,7 @@ export const Composer: React.FC = () => {
         </div>
       )}
 
-      <div className="relative mx-auto max-w-4xl">
+      <div className="relative w-full">
         {/* Autocomplete Popup */}
         {activeSuggestions.length > 0 && (
           <div className="absolute bottom-full left-0 right-0 mb-2 z-30 max-h-64 overflow-y-auto rounded-xl border bg-white p-1.5 shadow-xl dark:bg-[#131823]">

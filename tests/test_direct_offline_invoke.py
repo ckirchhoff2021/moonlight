@@ -404,3 +404,34 @@ def test_discover_local_env_providers_and_inline_comments(tmp_path: Path) -> Non
     assert discovered["env_deepseek_v4_pro"].display_name == "DeepSeek V4 Pro"
     assert discovered["env_deepseek_v4_pro"].base_url == "https://ark.example.com/api/v3"
     assert discovered["env_lite"].display_name == "Lite"
+
+
+def test_media_preview_security_and_image_serving(tmp_path: Path) -> None:
+    """Verify /api/v1/media/preview serves images in outputs_root and blocks non-media / secrets."""
+    rc_root = tmp_path / "research-cli"
+    outputs_root = rc_root / "outputs"
+    outputs_root.mkdir(parents=True)
+    img = outputs_root / "bamboo.png"
+    img.write_bytes(b"\x89PNG\r\n\x1a\nfake-png")
+    txt = outputs_root / "secret.txt"
+    txt.write_text("not media", encoding="utf-8")
+
+    paths = MoonlightPaths.from_env(tmp_path / "moonlight_home")
+    paths.home.mkdir(parents=True, exist_ok=True)
+    paths.env_file.write_text("BRAIN_API_KEY=sk-secret-9999\n", encoding="utf-8")
+
+    cfg = MoonlightConfig(research_cli_root=rc_root, outputs_root=outputs_root)
+    app = create_app(config=cfg, paths=paths, manage_lifecycle=False, start_idle_reaper=False)
+
+    with TestClient(app) as tc:
+        ok_resp = tc.get("/api/v1/media/preview", params={"path": str(img)})
+        assert ok_resp.status_code == 200
+        assert ok_resp.headers["content-type"].startswith("image/png")
+
+        # Non-media file inside outputs_root is blocked
+        non_media = tc.get("/api/v1/media/preview", params={"path": str(txt)})
+        assert non_media.status_code == 403
+
+        # .env is strictly blocked
+        env_resp = tc.get("/api/v1/media/preview", params={"path": str(paths.env_file)})
+        assert env_resp.status_code == 403

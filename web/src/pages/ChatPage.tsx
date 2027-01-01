@@ -485,8 +485,8 @@ export const ChatPage: React.FC = () => {
       </header>
 
       {/* Main Content + Collapsible Inspector */}
-      <div className="flex flex-1 overflow-hidden">
-        <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex flex-1 min-w-0 gap-0 overflow-hidden">
+        <div className="flex flex-1 min-w-0 flex-col overflow-hidden">
           <ChatStream />
           <Composer />
         </div>

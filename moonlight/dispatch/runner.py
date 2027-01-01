@@ -21,6 +21,7 @@ from moonlight.dispatch.parsers import (
     ExtractedArtifact,
     StreamChunk,
     detect_obsidian_closed_error,
+    discover_extra_output_roots,
     extract_artifacts_from_text,
     is_artifact_path_allowed,
     parse_media_cli_json,
@@ -464,11 +465,13 @@ class TaskRunner:
         extracted_artifacts: list[ExtractedArtifact] = []
         summary = ""
 
+        extra_roots = discover_extra_output_roots()
         if built.output_format == "json" and stdout_text.strip():
             parsed_json = parse_media_cli_json(
                 stdout_text,
                 base_cwd=Path(cwd),
                 outputs_root=self.config.outputs_root,
+                extra_roots=extra_roots,
             )
             summary = parsed_json.summary
             extracted_artifacts.extend(parsed_json.artifacts)
@@ -489,6 +492,7 @@ class TaskRunner:
                 combined_text,
                 base_cwd=Path(cwd),
                 outputs_root=self.config.outputs_root,
+                extra_roots=extra_roots,
             )
         )
 
@@ -500,7 +504,10 @@ class TaskRunner:
             if item.path in seen_paths:
                 continue
             if not is_artifact_path_allowed(
-                item.path, base_cwd=cwd_path, outputs_root=self.config.outputs_root
+                item.path,
+                base_cwd=cwd_path,
+                outputs_root=self.config.outputs_root,
+                extra_roots=extra_roots,
             ):
                 continue
             seen_paths.add(item.path)

@@ -11,7 +11,11 @@ import {
   ChevronRight,
   Clock,
   Copy,
+  Download,
+  ExternalLink,
+  Image as ImageIcon,
   Loader2,
+  Maximize2,
   ShieldAlert,
   Sparkles,
   Terminal,
@@ -19,12 +23,152 @@ import {
   ThumbsUp,
   User,
   Wrench,
+  X,
   XCircle,
 } from 'lucide-react';
+import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import type { ApprovalItem, ArtifactDTO, KBCitation, MessageDTO, ToolCallRecord } from '../lib/types';
 import { ArtifactPreview, MermaidBlock } from './ArtifactPreview';
 import { DiffViewer } from './DiffViewer';
+
+const LOCAL_MEDIA_PATH_RE =
+  /(\/[^\s`"'<>()[\]{},;]+?\.(?:png|jpe?g|webp|gif|svg|bmp|wav|mp3|m4a|ogg|flac|mp4|webm|mov))\b/gi;
+
+function classifyMediaExt(filePath: string): 'image' | 'audio' | 'video' | null {
+  const lower = filePath.toLowerCase();
+  if (/\.(png|jpe?g|webp|gif|svg|bmp)$/.test(lower)) return 'image';
+  if (/\.(wav|mp3|m4a|ogg|flac)$/.test(lower)) return 'audio';
+  if (/\.(mp4|webm|mov)$/.test(lower)) return 'video';
+  return null;
+}
+
+function extractInlineMediaPaths(
+  content: string,
+  toolCalls: ToolCallRecord[] | undefined,
+  existingArtifactPaths: Set<string>,
+): Array<{ path: string; kind: 'image' | 'audio' | 'video' }> {
+  const blobs: string[] = [];
+  if (content) blobs.push(content);
+  for (const tc of toolCalls || []) {
+    if (tc.output) blobs.push(tc.output);
+  }
+  const seen = new Set<string>(existingArtifactPaths);
+  const out: Array<{ path: string; kind: 'image' | 'audio' | 'video' }> = [];
+  for (const blob of blobs) {
+    LOCAL_MEDIA_PATH_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = LOCAL_MEDIA_PATH_RE.exec(blob)) !== null) {
+      const p = m[1];
+      if (!p || seen.has(p)) continue;
+      const kind = classifyMediaExt(p);
+      if (!kind) continue;
+      seen.add(p);
+      out.push({ path: p, kind });
+    }
+  }
+  return out;
+}
+
+const InlineMediaCard: React.FC<{ path: string; kind: 'image' | 'audio' | 'video' }> = ({ path, kind }) => {
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const url = api.mediaPreviewUrl(path);
+  const filename = path.split('/').pop() || path;
+
+  if (failed) return null;
+
+  return (
+    <>
+      <div className="overflow-hidden rounded-xl border bg-white dark:bg-[#111520]">
+        <div className="flex items-center justify-between gap-2 border-b bg-slate-50/80 px-3 py-2 dark:bg-slate-900/60">
+          <div className="flex items-center gap-2 min-w-0">
+            <ImageIcon className="h-4 w-4 shrink-0 text-indigo-500" />
+            <div className="min-w-0">
+              <div className="truncate text-xs font-medium text-slate-800 dark:text-slate-100">{filename}</div>
+              <div className="truncate font-mono text-[10px] text-slate-400" title={path}>
+                {path}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {kind === 'image' && (
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                title="查看大图"
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <a
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+              title="在新标签页打开"
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+            <a
+              href={url}
+              download={filename}
+              title="下载"
+              className="rounded-md p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </a>
+          </div>
+        </div>
+        <div className="p-2.5">
+          {kind === 'image' && (
+            <img
+              src={url}
+              alt={filename}
+              onClick={() => setLightboxOpen(true)}
+              onError={() => setFailed(true)}
+              className="max-h-96 w-full cursor-zoom-in rounded-lg bg-slate-950/20 object-contain"
+            />
+          )}
+          {kind === 'audio' && (
+            <audio controls preload="metadata" src={url} onError={() => setFailed(true)} className="h-9 w-full" />
+          )}
+          {kind === 'video' && (
+            <video
+              controls
+              preload="metadata"
+              src={url}
+              onError={() => setFailed(true)}
+              className="max-h-96 w-full rounded-lg bg-black"
+            />
+          )}
+        </div>
+      </div>
+
+      {lightboxOpen && kind === 'image' && (
+        <div
+          onClick={() => setLightboxOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-6 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxOpen(false)}
+            className="absolute right-5 top-5 rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={url}
+            alt={filename}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] max-w-[90vw] rounded-xl object-contain shadow-2xl"
+          />
+        </div>
+      )}
+    </>
+  );
+};
 
 const CodeBlock: React.FC<{ className?: string; children: React.ReactNode }> = ({ className, children }) => {
   const [copied, setCopied] = useState(false);
@@ -76,6 +220,22 @@ const MarkdownContent: React.FC<{ content: string }> = ({ content }) => (
       components={{
         code({ className, children }) {
           return <CodeBlock className={className}>{children}</CodeBlock>;
+        },
+        img({ src, alt }) {
+          const rawSrc = src || '';
+          const resolvedSrc =
+            rawSrc.startsWith('file://')
+              ? api.mediaPreviewUrl(rawSrc.replace(/^file:\/\//, ''))
+              : rawSrc.startsWith('/') && !rawSrc.startsWith('/api/')
+                ? api.mediaPreviewUrl(rawSrc)
+                : rawSrc;
+          return (
+            <img
+              src={resolvedSrc}
+              alt={alt || 'Image preview'}
+              className="my-2 max-h-96 rounded-xl border bg-slate-950/20 object-contain"
+            />
+          );
         },
       }}
     >
@@ -398,10 +558,14 @@ export const ChatStream: React.FC = () => {
     const isUser = msg.role === 'user';
     const isSystem = msg.role === 'system';
     const turnArtifacts = artifactsByTurn.get(msg.turn_id) || [];
+    const artifactPathSet = new Set(turnArtifacts.map((a) => a.path));
+    const inlineMedia = !isUser && !isSystem
+      ? extractInlineMediaPaths(msg.content || '', msg.tool_calls, artifactPathSet)
+      : [];
 
     if (isSystem) {
       return (
-        <div key={msg.id} className="mx-auto max-w-3xl rounded-xl border bg-slate-100/70 px-3.5 py-2 text-xs text-slate-600 dark:bg-slate-900/50 dark:text-slate-300">
+        <div key={msg.id} className="w-full rounded-xl border bg-slate-100/70 px-3.5 py-2 text-xs text-slate-600 dark:bg-slate-900/50 dark:text-slate-300">
           <span className="font-mono text-[10px] uppercase tracking-wider text-slate-400 mr-2">System</span>
           {msg.content}
         </div>
@@ -411,7 +575,7 @@ export const ChatStream: React.FC = () => {
     if (isUser) {
       return (
         <div key={msg.id} className="flex justify-end">
-          <div className="flex max-w-3xl items-start gap-2.5">
+          <div className="flex max-w-[85%] items-start gap-2.5">
             <div className="rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-sm text-white shadow-sm">
               <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
             </div>
@@ -445,10 +609,13 @@ export const ChatStream: React.FC = () => {
             </div>
           )}
 
-          {turnArtifacts.length > 0 && (
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+          {(turnArtifacts.length > 0 || inlineMedia.length > 0) && (
+            <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
               {turnArtifacts.map((art) => (
                 <ArtifactPreview key={art.id} artifact={art} />
+              ))}
+              {inlineMedia.map((media) => (
+                <InlineMediaCard key={media.path} path={media.path} kind={media.kind} />
               ))}
             </div>
           )}
@@ -492,8 +659,8 @@ export const ChatStream: React.FC = () => {
   const combinedApprovals = Array.from(activeApprovalsMap.values());
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-5 md:px-8">
-      <div className="mx-auto max-w-4xl space-y-6">
+    <div className="flex-1 overflow-y-auto px-4 py-4">
+      <div className="w-full space-y-5">
         {visibleMessages.map(renderMessage)}
 
         {streamTurn && (
