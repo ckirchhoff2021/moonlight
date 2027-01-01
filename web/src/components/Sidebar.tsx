@@ -176,7 +176,7 @@ export const Sidebar: React.FC = () => {
           <button
             type="button"
             onClick={() => setThemeMenuOpen((v) => !v)}
-            title={`切换配色主题（当前：${activeThemeMeta.name}）`}
+            title={`Switch color theme (current: ${activeThemeMeta.name})`}
             className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] opacity-80 hover:opacity-100 ml-subtle transition-all"
           >
             <span
@@ -189,7 +189,7 @@ export const Sidebar: React.FC = () => {
           {themeMenuOpen && (
             <div className="ml-card absolute left-0 top-9 z-50 w-60 rounded-2xl border p-2 shadow-2xl">
               <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider opacity-55">
-                配色主题 ({THEMES.length})
+                Color Themes ({THEMES.length})
               </div>
               <div className="mt-1 space-y-1">
                 {THEMES.map((t) => {

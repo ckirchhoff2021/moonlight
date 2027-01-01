@@ -536,10 +536,10 @@ export const CapabilitiesPage: React.FC = () => {
                     <button
                       onClick={() => setDirectTestService(svc)}
                       className="ml-auto flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
-                      title="无需经过云端大模型，直接输入 Instruction 进行本地离线测试"
+                      title="Run offline model directly with custom instruction (no cloud LLM required)"
                     >
                       <Sparkles className="h-3 w-3" />
-                      离线测试
+                      Offline Test
                     </button>
 
                     <button

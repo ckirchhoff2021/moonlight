@@ -133,13 +133,13 @@ export const ChatPage: React.FC = () => {
     if (localMatch) {
       const svc = serviceById.get(localMatch.serviceId);
       const online = svc?.status === 'ready';
-      return `${localMatch.label}${online ? '' : ' (离线)'}`;
+      return `${localMatch.label}${online ? '' : ' (Offline)'}`;
     }
     if (effectiveModel) {
       const parts = effectiveModel.split('/');
       return parts[parts.length - 1] || effectiveModel;
     }
-    return '选择模型';
+    return 'Select Model';
   }, [effectiveModel, envModelOptions, serviceById]);
 
   const handleSelectEnvModel = async (value: string) => {
@@ -151,7 +151,7 @@ export const ChatPage: React.FC = () => {
   const handleSelectLocalQwen = async (opt: LocalQwenOption) => {
     const svc = serviceById.get(opt.serviceId);
     if (svc?.status !== 'ready') {
-      pushToast('info', `${opt.label} 当前未在线，请先点击右侧「拉起」按钮部署服务`);
+      pushToast('info', `${opt.label} is offline. Click "Start" on the right to launch it first.`);
       return;
     }
     await updateActiveSession({ model_override: opt.value });
@@ -162,14 +162,14 @@ export const ChatPage: React.FC = () => {
     e.stopPropagation();
     setLaunchingServiceId(opt.serviceId);
     try {
-      pushToast('info', `正在拉起本地 ${opt.label} (:8103)...`);
+      pushToast('info', `Starting local ${opt.label} (:8103)...`);
       await api.serviceAction(opt.serviceId, 'start');
       await refreshServicesAndMemory();
       await updateActiveSession({ model_override: opt.value });
-      pushToast('success', `${opt.label} 已上线并切换为当前模型`);
+      pushToast('success', `${opt.label} is online and selected as active model`);
       setModelMenuOpen(false);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : `拉起 ${opt.label} 失败`);
+      pushToast('error', err instanceof Error ? err.message : `Failed to start ${opt.label}`);
     } finally {
       setLaunchingServiceId(null);
     }
@@ -184,9 +184,9 @@ export const ChatPage: React.FC = () => {
       if (effectiveModel === opt.value) {
         await updateActiveSession({ model_override: null });
       }
-      pushToast('success', `已停止 ${opt.label} 并释放内存`);
+      pushToast('success', `Stopped ${opt.label} and freed unified memory`);
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : `停止 ${opt.label} 失败`);
+      pushToast('error', err instanceof Error ? err.message : `Failed to stop ${opt.label}`);
     } finally {
       setLaunchingServiceId(null);
     }
@@ -253,7 +253,7 @@ export const ChatPage: React.FC = () => {
                 if (next) void refreshServicesAndMemory();
               }}
               className="flex items-center gap-1.5 rounded-lg border bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:bg-slate-900/70 dark:text-slate-200 dark:hover:bg-slate-800"
-              title={effectiveModel || '选择主模型'}
+              title={effectiveModel || 'Select primary model'}
             >
               <BrainCircuit className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
               <span className="max-w-[160px] truncate">{activeModelDisplay}</span>
@@ -261,15 +261,15 @@ export const ChatPage: React.FC = () => {
             </button>
 
             {modelMenuOpen && (
-              <div className="absolute right-0 z-40 mt-1.5 w-80 overflow-hidden rounded-xl border bg-white shadow-xl dark:bg-[#10141e]">
+              <div className="ml-card absolute right-0 z-40 mt-1.5 w-80 overflow-hidden rounded-xl border shadow-2xl">
                 {/* Section 1: Local .env Models */}
                 <div className="border-b px-3 py-2">
                   <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    主模型（本地 .env）
+                    Primary Models (.env)
                   </div>
                   {envModelOptions.length === 0 ? (
                     <div className="px-2 py-1.5 text-xs text-slate-400">
-                      未在本地 .env 检测到模型配置
+                      No models configured in local .env
                     </div>
                   ) : (
                     <div className="space-y-0.5">
@@ -282,7 +282,7 @@ export const ChatPage: React.FC = () => {
                             onClick={() => void handleSelectEnvModel(opt.value)}
                             className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
                               selected
-                                ? 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                                ? 'ml-accent-soft'
                                 : 'hover:bg-slate-100 dark:hover:bg-slate-800/80'
                             }`}
                           >
@@ -292,7 +292,7 @@ export const ChatPage: React.FC = () => {
                                 <span className="truncate">{opt.label}</span>
                                 {opt.value === defaultBrain && (
                                   <span className="rounded bg-slate-100 px-1 py-0.5 text-[9px] text-slate-500 dark:bg-slate-800">
-                                    默认
+                                    Default
                                   </span>
                                 )}
                               </div>
@@ -311,7 +311,7 @@ export const ChatPage: React.FC = () => {
                 {/* Section 2: Deployable Local Qwen3.5 (4B & 9B) */}
                 <div className="border-b px-3 py-2">
                   <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    <span>本地可部署模型 (Apple MLX)</span>
+                    <span>Deployable Local Models (MLX)</span>
                     <span className="font-mono normal-case">:8103</span>
                   </div>
                   <div className="space-y-1">
@@ -328,9 +328,9 @@ export const ChatPage: React.FC = () => {
                           className={`flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors ${
                             isOnline
                               ? selected
-                                ? 'cursor-pointer bg-indigo-500/10 text-indigo-700 dark:text-indigo-300'
+                                ? 'cursor-pointer ml-accent-soft'
                                 : 'cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800/80'
-                              : 'cursor-not-allowed bg-slate-50/70 text-slate-400 dark:bg-slate-900/40'
+                              : 'cursor-not-allowed ml-subtle text-slate-400'
                           }`}
                         >
                           <div className="min-w-0">
@@ -344,13 +344,13 @@ export const ChatPage: React.FC = () => {
                                       : 'bg-slate-300 dark:bg-slate-600'
                                 }`}
                               />
-                              <span className={isOnline ? 'text-slate-800 dark:text-slate-100' : ''}>
+                              <span className={isOnline ? '' : 'opacity-70'}>
                                 {opt.label}
                               </span>
                               <span className="font-mono text-[10px] text-slate-400">{opt.memHint}</span>
                             </div>
                             <div className="pl-3.5 text-[10px] text-slate-400">
-                              {isOnline ? '在线 · 可直接选择' : isStarting ? '正在拉起服务...' : '离线 · 需先拉起才可选'}
+                              {isOnline ? 'Online · Ready to select' : isStarting ? 'Starting service...' : 'Offline · Start to enable'}
                             </div>
                           </div>
 
@@ -362,10 +362,10 @@ export const ChatPage: React.FC = () => {
                                 disabled={isStarting}
                                 onClick={(e) => void handleStopLocalQwen(e, opt)}
                                 className="flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] text-slate-500 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400"
-                                title={`停止 ${opt.label} 释放内存`}
+                                title={`Stop ${opt.label} and free memory`}
                               >
                                 <Square className="h-2.5 w-2.5 fill-current" />
-                                停止
+                                Stop
                               </button>
                             ) : (
                               <button
@@ -379,7 +379,7 @@ export const ChatPage: React.FC = () => {
                                 ) : (
                                   <Play className="h-2.5 w-2.5 fill-current" />
                                 )}
-                                {isStarting ? '拉起中' : '拉起'}
+                                {isStarting ? 'Starting' : 'Start'}
                               </button>
                             )}
                           </div>
@@ -399,7 +399,7 @@ export const ChatPage: React.FC = () => {
                   className="flex w-full items-center justify-center gap-1.5 px-3 py-2 text-[11px] font-medium text-slate-500 hover:bg-slate-50 hover:text-indigo-600 dark:hover:bg-slate-900"
                 >
                   <Settings className="h-3 w-3" />
-                  管理更多 API 与路由配置
+                  Manage API Providers & Routing
                 </button>
               </div>
             )}

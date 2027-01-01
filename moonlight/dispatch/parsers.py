@@ -48,7 +48,7 @@ _ARTIFACT_EXTENSIONS_PATTERN = (
 _ABS_OR_REL_PATH_RE = re.compile(
     rf"(?<![A-Za-z0-9_.-])((?:~|/)[^\s\"'<>|()\[\]{{}};,`]+\.{_ARTIFACT_EXTENSIONS_PATTERN}|"
     rf"(?:\./|\.\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.{_ARTIFACT_EXTENSIONS_PATTERN})"
-    r"(?=$|[\s\"'<>|()\[\]{};,])",
+    r"(?=$|[\s\"'<>|()\[\]{};,`*:!?。，、；：！？（）【】《》]|\.(?![A-Za-z0-9]))",
     re.IGNORECASE,
 )
 

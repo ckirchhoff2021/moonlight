@@ -435,3 +435,58 @@ def test_media_preview_security_and_image_serving(tmp_path: Path) -> None:
         # .env is strictly blocked
         env_resp = tc.get("/api/v1/media/preview", params={"path": str(paths.env_file)})
         assert env_resp.status_code == 403
+
+
+def test_session_artifacts_backfill_from_backtick_and_tool_outputs(tmp_path: Path) -> None:
+    """Verify GET /api/v1/sessions/{id} backfills generated images (including backtick-quoted paths) into artifacts."""
+    rc_root = tmp_path / "research-cli"
+    outputs_root = rc_root / "outputs"
+    outputs_root.mkdir(parents=True)
+    img_path = outputs_root / "dream_bamboo.jpg"
+    img_path.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg-bytes")
+
+    paths = MoonlightPaths.from_env(tmp_path / "moonlight_home")
+    cfg = MoonlightConfig(research_cli_root=rc_root, outputs_root=outputs_root)
+    app = create_app(config=cfg, paths=paths, manage_lifecycle=False, start_idle_reaper=False)
+
+    with TestClient(app) as tc:
+        sess_resp = tc.post("/api/v1/sessions", json={"title": "Bamboo Art", "cwd": str(tmp_path)})
+        assert sess_resp.status_code == 200
+        session_id = sess_resp.json()["id"]
+
+        # Simulate an older assistant turn whose message wrapped the image path in backticks
+        app.state.daemon.storage.add_message(
+            session_id,
+            turn_id="turn-1",
+            role="assistant",
+            content=f"Generated image saved to `{img_path}`.",
+            tool_calls=[
+                {
+                    "tool_call_id": "tc-1",
+                    "tool_name": "dispatch_cli",
+                    "status": "completed",
+                    "output": json.dumps({"path": str(img_path)}),
+                }
+            ],
+        )
+
+        # GET /api/v1/sessions/{id} should automatically backfill the image into artifacts[]
+        detail = tc.get(f"/api/v1/sessions/{session_id}")
+        assert detail.status_code == 200
+        data = detail.json()
+        artifacts = data["artifacts"]
+        assert len(artifacts) == 1
+        assert artifacts[0]["kind"] == "image"
+        assert artifacts[0]["path"] == str(img_path.resolve())
+        assert artifacts[0]["metadata"]["turn_id"] == "turn-1"
+
+        # Calling GET again should be idempotent (no duplicates)
+        detail2 = tc.get(f"/api/v1/sessions/{session_id}")
+        assert len(detail2.json()["artifacts"]) == 1
+
+        # Artifact content endpoint should serve the image with 200 OK
+        art_id = artifacts[0]["id"]
+        content_resp = tc.get(f"/api/v1/artifacts/{art_id}/content")
+        assert content_resp.status_code == 200
+        assert content_resp.headers["content-type"].startswith("image/jpeg")
+        assert content_resp.content == b"\xff\xd8\xff\xe0fake-jpeg-bytes"

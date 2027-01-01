@@ -623,6 +623,56 @@ async def create_session(
     return _session_to_dto(rec)
 
 
+def _backfill_session_media_artifacts(
+    state: DaemonState,
+    session: SessionRecord,
+    messages: list[dict[str, Any]],
+    existing_artifacts: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Ensure any existing local image/audio/video files referenced in session messages are registered as artifacts."""
+    seen_paths = {str(a.get("path") or "") for a in existing_artifacts if a.get("path")}
+    extra_roots = discover_extra_output_roots()
+    base_cwd = Path(session.cwd).expanduser() if session.cwd else None
+    result = list(existing_artifacts)
+
+    for msg in messages:
+        if msg.get("role") == "user":
+            continue
+        blobs: list[str] = []
+        if msg.get("content"):
+            blobs.append(str(msg["content"]))
+        for tc in msg.get("tool_calls") or []:
+            if isinstance(tc, dict) and tc.get("output"):
+                blobs.append(str(tc["output"]))
+        if not blobs:
+            continue
+        combined = "\n".join(blobs)
+        found = extract_artifacts_from_text(
+            combined,
+            base_cwd=base_cwd,
+            outputs_root=state.config.outputs_root,
+            extra_roots=extra_roots,
+            existing_only=True,
+        )
+        turn_id = str(msg.get("turn_id") or "")
+        for item in found:
+            if item.kind not in {"image", "audio", "video"}:
+                continue
+            if item.path in seen_paths:
+                continue
+            seen_paths.add(item.path)
+            rec = state.storage.create_artifact(
+                session_id=session.id,
+                kind=item.kind,
+                path=item.path,
+                mime_type=item.mime_type,
+                title=item.title or Path(item.path).name,
+                metadata={**item.metadata, "turn_id": turn_id},
+            )
+            result.append(rec.model_dump(mode="json"))
+    return result
+
+
 @router.get("/api/v1/sessions/{session_id}")
 async def get_session(request: Request, session_id: str) -> dict[str, Any]:
     state = _state_from_request(request)
@@ -633,6 +683,7 @@ async def get_session(request: Request, session_id: str) -> dict[str, Any]:
     artifacts = [
         a.model_dump(mode="json") for a in state.storage.list_artifacts(session_id=session_id)
     ]
+    artifacts = _backfill_session_media_artifacts(state, session, messages, artifacts)
     pending = [
         _approval_to_dto(a)
         for a in state.storage.list_approvals(session_id, status="pending")

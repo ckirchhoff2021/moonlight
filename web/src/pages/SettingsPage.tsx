@@ -266,9 +266,9 @@ export const SettingsPage: React.FC = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Palette className="h-4 w-4 text-indigo-500" />
-            <h2 className="text-sm font-semibold">外观与颜色主题（6 套配色）</h2>
+            <h2 className="text-sm font-semibold">Appearance & Color Themes ({THEMES.length})</h2>
           </div>
-          <span className="text-[11px] opacity-60">实时切换，自动保存</span>
+          <span className="text-[11px] opacity-60">Instant switch, saved automatically</span>
         </div>
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           {THEMES.map((t) => {

@@ -96,7 +96,7 @@ const InlineMediaCard: React.FC<{ path: string; kind: 'image' | 'audio' | 'video
               <button
                 type="button"
                 onClick={() => setLightboxOpen(true)}
-                title="查看大图"
+                title="Expand image"
                 className="rounded-md p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
@@ -106,7 +106,7 @@ const InlineMediaCard: React.FC<{ path: string; kind: 'image' | 'audio' | 'video
               href={url}
               target="_blank"
               rel="noreferrer"
-              title="在新标签页打开"
+              title="Open in new tab"
               className="rounded-md p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
               <ExternalLink className="h-3.5 w-3.5" />
@@ -114,7 +114,7 @@ const InlineMediaCard: React.FC<{ path: string; kind: 'image' | 'audio' | 'video
             <a
               href={url}
               download={filename}
-              title="下载"
+              title="Download"
               className="rounded-md p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
             >
               <Download className="h-3.5 w-3.5" />

@@ -18,7 +18,7 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         NSApp.appearance = NSAppearance(named: .darkAqua)
         setupMainMenu()
         setupWindow()
-        loadSplashScreen(statusText: "正在连接本地 Moonlight Daemon...")
+        loadSplashScreen(statusText: "Connecting to local Moonlight Daemon...")
         bootstrapDaemonAndLoad()
     }
 
@@ -230,7 +230,7 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
             }
 
             DispatchQueue.main.async {
-                self.loadSplashScreen(statusText: "正在启动本地 Moonlight Daemon (:4800)...")
+                self.loadSplashScreen(statusText: "Starting local Moonlight Daemon (:4800)...")
             }
             self.runMoonlightCLI(["daemon", "start"])
             self.pollUntilReady(attemptsRemaining: 50)
@@ -241,7 +241,7 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         if attemptsRemaining <= 0 {
             DispatchQueue.main.async {
                 self.loadSplashScreen(
-                    statusText: "无法连接到 Moonlight Daemon (\(self.daemonURL.absoluteString))，请通过菜单「Moonlight → Restart Local Daemon」重试。",
+                    statusText: "Unable to reach Moonlight Daemon (\(self.daemonURL.absoluteString)). Try Moonlight → Restart Local Daemon.",
                     showError: true
                 )
             }
@@ -315,7 +315,7 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
     }
 
     @objc private func restartDaemonAction() {
-        loadSplashScreen(statusText: "正在重启 Moonlight Daemon...")
+        loadSplashScreen(statusText: "Restarting Moonlight Daemon...")
         DispatchQueue.global().async { [weak self] in
             guard let self = self else { return }
             self.runMoonlightCLI(["daemon", "stop"])

@@ -76,16 +76,16 @@ export const InspectorPanel: React.FC = () => {
     count?: number;
     icon: React.FC<{ className?: string }>;
   }> = [
-    { id: 'artifacts', label: '产物', hint: '对话生成的图片、音频、视频与报告', count: artifacts.length, icon: Package },
-    { id: 'files', label: '变更', hint: '当前工作区 Git 文件改动与 Diff', count: sessionFiles?.files.length || 0, icon: FileDiff },
+    { id: 'artifacts', label: 'Artifacts', hint: 'Generated images, audio, video, and reports', count: artifacts.length, icon: Package },
+    { id: 'files', label: 'Files', hint: 'Modified workspace files and Git diffs', count: sessionFiles?.files.length || 0, icon: FileDiff },
     {
       id: 'tasks',
-      label: '任务',
-      hint: '外部 CLI 与后台异步任务队列',
+      label: 'Tasks',
+      hint: 'External CLI dispatches and background jobs',
       count: tasks.filter((t) => t.status === 'running' || t.status === 'queued').length,
       icon: ListTodo,
     },
-    { id: 'context', label: '上下文', hint: '当前引擎、Obsidian 知识库引用与记忆', icon: Brain },
+    { id: 'context', label: 'Context', hint: 'Runtime engine, Obsidian citations, and memories', icon: Brain },
   ];
 
   const handleCancelTask = async (id: string) => {
@@ -101,12 +101,12 @@ export const InspectorPanel: React.FC = () => {
   return (
     <aside className="ml-panel flex h-full w-72 xl:w-80 shrink-0 flex-col border-l">
       <div className="flex h-11 items-center justify-between border-b px-3.5">
-        <span className="text-[11px] font-semibold tracking-wide opacity-70">
-          检视面板 · Inspector
+        <span className="text-[11px] font-semibold uppercase tracking-wider opacity-70">
+          Inspector
         </span>
         <button
           onClick={() => setInspectorOpen(false)}
-          title="收起右侧面板"
+          title="Collapse Inspector"
           className="rounded-lg p-1 opacity-60 hover:opacity-100 ml-subtle transition-opacity"
         >
           <X className="h-3.5 w-3.5" />
@@ -149,9 +149,9 @@ export const InspectorPanel: React.FC = () => {
             {artifacts.length === 0 ? (
               <div className="ml-subtle rounded-2xl border border-dashed px-4 py-8 text-center space-y-1.5">
                 <Package className="mx-auto h-5 w-5 opacity-45" />
-                <div className="text-xs font-medium opacity-75">产物预览（Artifacts）</div>
+                <div className="text-xs font-medium opacity-75">No Artifacts Yet</div>
                 <div className="text-[11px] opacity-55 leading-relaxed">
-                  本会话生成的图片、语音、视频、HTML 报告会集中归档在这里，方便回看与下载。
+                  Generated images, audio, video, and reports from this session will appear here.
                 </div>
               </div>
             ) : (
