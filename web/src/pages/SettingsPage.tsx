@@ -2,10 +2,12 @@ import React, { useEffect, useState } from 'react';
 import {
   Activity,
   BookOpen,
+  Check,
   CheckCircle2,
   Cpu,
   Download,
   KeyRound,
+  Palette,
   Plus,
   RefreshCw,
   Save,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
+import { THEMES } from '../lib/themes';
 import type {
   EngineKind,
   KBMountDTO,
@@ -41,7 +44,7 @@ const ROLES: RoleName[] = [
 ];
 
 export const SettingsPage: React.FC = () => {
-  const { providers, routing, refreshAll, pushToast } = useApp();
+  const { themeId, setThemeId, providers, routing, refreshAll, pushToast } = useApp();
 
   const [localProviders, setLocalProviders] = useState<ProviderDTO[]>(providers);
   const [routingDraft, setRoutingDraft] = useState<RoutingDTO | null>(routing);
@@ -257,6 +260,64 @@ export const SettingsPage: React.FC = () => {
           Reload
         </button>
       </div>
+
+      {/* 0. Appearance & Color Themes */}
+      <section className="ml-card rounded-2xl border p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Palette className="h-4 w-4 text-indigo-500" />
+            <h2 className="text-sm font-semibold">外观与颜色主题（6 套配色）</h2>
+          </div>
+          <span className="text-[11px] opacity-60">实时切换，自动保存</span>
+        </div>
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          {THEMES.map((t) => {
+            const active = t.id === themeId;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setThemeId(t.id)}
+                className={`group relative flex flex-col gap-2 rounded-xl border p-3 text-left transition-all ${
+                  active ? 'ring-2' : 'hover:opacity-95'
+                }`}
+                style={{
+                  borderColor: active ? t.swatches[2] : undefined,
+                  ['--tw-ring-color' as string]: active ? t.swatches[2] : undefined,
+                }}
+              >
+                <div
+                  className="flex h-12 w-full items-end justify-between rounded-lg p-2 ring-1 ring-black/10 dark:ring-white/10"
+                  style={{ backgroundColor: t.swatches[0] }}
+                >
+                  <div
+                    className="h-7 w-7 rounded-md shadow-sm"
+                    style={{ backgroundColor: t.swatches[1] }}
+                  />
+                  <div
+                    className="h-4 w-8 rounded-full shadow-sm"
+                    style={{ backgroundColor: t.swatches[2] }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-1">
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-semibold">{t.name}</div>
+                    <div className="truncate text-[10px] opacity-60">{t.subtitle}</div>
+                  </div>
+                  {active && (
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-white"
+                      style={{ backgroundColor: t.swatches[2] }}
+                    >
+                      <Check className="h-2.5 w-2.5" />
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {/* 1. Providers Section */}
       <section className="rounded-2xl border bg-white p-5 space-y-4 dark:bg-[#10141e]">

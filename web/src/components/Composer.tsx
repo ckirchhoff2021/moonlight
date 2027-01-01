@@ -569,7 +569,7 @@ export const Composer: React.FC = () => {
           void handleUploadFiles(e.dataTransfer.files);
         }
       }}
-      className="relative border-t bg-white/80 px-4 py-3 backdrop-blur dark:bg-[#0c0f16]/90"
+      className="ml-header relative border-t px-4 py-3"
     >
       {dragOver && (
         <div className="absolute inset-2 z-30 flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-indigo-500 bg-indigo-500/10 text-xs font-medium text-indigo-600 dark:text-indigo-300">
@@ -631,7 +631,7 @@ export const Composer: React.FC = () => {
         )}
 
         {/* Input Box */}
-        <div className="flex items-end gap-2 rounded-2xl border bg-slate-50 p-2 focus-within:border-indigo-500 dark:bg-[#131720]">
+        <div className="ml-card flex items-end gap-2 rounded-2xl border p-2 shadow-sm transition-shadow focus-within:ring-2" style={{ ['--tw-ring-color' as string]: 'var(--ml-accent-ring)' }}>
           <input
             ref={fileInputRef}
             type="file"

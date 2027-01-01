@@ -47,7 +47,7 @@ const Shell: React.FC = () => {
   const { page } = useApp();
 
   return (
-    <div className="flex h-screen w-screen gap-0 overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#090b10] dark:text-slate-100">
+    <div className="ml-shell flex h-screen w-screen gap-0 overflow-hidden">
       <Sidebar />
       <main className="flex flex-1 min-w-0 flex-col overflow-hidden">
         {page === 'chat' && <ChatPage />}

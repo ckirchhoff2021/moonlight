@@ -575,12 +575,12 @@ export const ChatStream: React.FC = () => {
     if (isUser) {
       return (
         <div key={msg.id} className="flex justify-end">
-          <div className="flex max-w-[85%] items-start gap-2.5">
-            <div className="rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-sm text-white shadow-sm">
+          <div className="flex max-w-[82%] items-start gap-2.5">
+            <div className="ml-user-bubble rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm shadow-md">
               <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
             </div>
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
-              <User className="h-4 w-4" />
+            <div className="ml-accent-soft flex h-7 w-7 shrink-0 items-center justify-center rounded-full">
+              <User className="h-3.5 w-3.5" />
             </div>
           </div>
         </div>
@@ -589,8 +589,11 @@ export const ChatStream: React.FC = () => {
 
     return (
       <div key={msg.id} className="flex items-start gap-3">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
-          <Bot className="h-4 w-4" />
+        <div
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
+          style={{ background: 'var(--ml-user-bubble)' }}
+        >
+          <Bot className="h-3.5 w-3.5" />
         </div>
         <div className="min-w-0 flex-1 space-y-2.5">
           {msg.thinking && <ThinkingFoldout thinking={msg.thinking} />}
@@ -604,7 +607,7 @@ export const ChatStream: React.FC = () => {
           )}
 
           {msg.content && (
-            <div className="rounded-2xl rounded-tl-sm border bg-white px-4 py-3 shadow-sm dark:bg-[#121622]">
+            <div className="ml-card rounded-2xl rounded-tl-sm border px-4 py-3.5 shadow-sm">
               <MarkdownContent content={msg.content} />
             </div>
           )}

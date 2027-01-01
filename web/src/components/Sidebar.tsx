@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   BookOpen,
@@ -8,18 +8,19 @@ import {
   ListTodo,
   MessageSquare,
   Moon,
+  Palette,
   Pencil,
   Pin,
   Plus,
   Search,
   Settings,
   Sparkles,
-  Sun,
   Trash2,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
+import { THEMES, getThemeMeta } from '../lib/themes';
 import type { NavPage, SessionDTO } from '../lib/types';
 
 const PRESET_CWDS = [
@@ -40,8 +41,8 @@ const NAV_ITEMS: Array<{ id: NavPage; label: string; icon: React.FC<{ className?
 
 export const Sidebar: React.FC = () => {
   const {
-    theme,
-    toggleTheme,
+    themeId,
+    setThemeId,
     page,
     setPage,
     cwd,
@@ -64,7 +65,22 @@ export const Sidebar: React.FC = () => {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [cwdMenuOpen, setCwdMenuOpen] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [customCwd, setCustomCwd] = useState(cwd);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [themeMenuOpen]);
+
+  const activeThemeMeta = getThemeMeta(themeId);
 
   const runningTasksCount = tasks.filter((t) => t.status === 'running' || t.status === 'queued').length;
   const activeServices = services.filter((s) => s.status === 'ready' || s.status === 'starting' || s.loaded);
@@ -134,31 +150,85 @@ export const Sidebar: React.FC = () => {
   const memPct = Math.min(100, Math.round((memUsedGb / Math.max(1, memTotalGb)) * 100));
 
   return (
-    <aside className="flex h-full w-72 shrink-0 flex-col border-r bg-white dark:bg-[#0c0f16] select-none">
-      {/* Brand Header */}
-      <div className="flex items-center justify-between px-4 py-3 border-b">
+    <aside className="ml-sidebar flex h-full w-64 shrink-0 flex-col border-r select-none">
+      {/* Brand Header + 6-Theme Palette Picker */}
+      <div className="flex h-12 items-center justify-between px-3.5 border-b">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-violet-600 text-white font-bold text-sm shadow-sm">
-            M
+          <div
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-white shadow-sm"
+            style={{ background: 'var(--ml-user-bubble)' }}
+          >
+            <Moon className="h-3.5 w-3.5" />
           </div>
           <div>
             <div className="flex items-center gap-1.5 text-sm font-semibold tracking-tight">
               Moonlight
               <span
                 title={daemonOnline ? 'Daemon online (127.0.0.1:4800)' : 'Daemon offline'}
-                className={`h-2 w-2 rounded-full ${daemonOnline ? 'bg-emerald-500' : 'bg-rose-500'}`}
+                className={`h-1.5 w-1.5 rounded-full ${daemonOnline ? 'bg-emerald-500' : 'bg-rose-500'}`}
               />
             </div>
-            <div className="text-[10px] text-slate-500 dark:text-slate-400">Apple Silicon Workbench</div>
+            <div className="text-[10px] opacity-55">Apple Silicon AI</div>
           </div>
         </div>
-        <button
-          onClick={toggleTheme}
-          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100 transition-colors"
-        >
-          {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        </button>
+
+        <div ref={themeMenuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setThemeMenuOpen((v) => !v)}
+            title={`切换配色主题（当前：${activeThemeMeta.name}）`}
+            className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] opacity-80 hover:opacity-100 ml-subtle transition-all"
+          >
+            <span
+              className="h-2.5 w-2.5 rounded-full ring-1 ring-white/20"
+              style={{ backgroundColor: activeThemeMeta.swatches[2] }}
+            />
+            <Palette className="h-3.5 w-3.5" />
+          </button>
+
+          {themeMenuOpen && (
+            <div className="ml-card absolute left-0 top-9 z-50 w-60 rounded-2xl border p-2 shadow-2xl">
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider opacity-55">
+                配色主题 ({THEMES.length})
+              </div>
+              <div className="mt-1 space-y-1">
+                {THEMES.map((t) => {
+                  const selected = t.id === themeId;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setThemeId(t.id);
+                        setThemeMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-all ${
+                        selected ? 'ml-accent-soft' : 'hover:bg-black/5 dark:hover:bg-white/5'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="flex -space-x-1 shrink-0">
+                          {t.swatches.map((hex, i) => (
+                            <span
+                              key={i}
+                              className="h-3.5 w-3.5 rounded-full ring-1 ring-black/20 dark:ring-white/20"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-medium">{t.name}</div>
+                          <div className="truncate text-[10px] opacity-60">{t.subtitle}</div>
+                        </div>
+                      </div>
+                      {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Workspace CWD Switcher */}

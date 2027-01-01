@@ -223,26 +223,26 @@ export const ChatPage: React.FC = () => {
   return (
     <div className="flex h-full flex-1 flex-col overflow-hidden">
       {/* Top Bar */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b bg-white/90 px-4 py-2.5 backdrop-blur dark:bg-[#0c0f16]/90">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <h1 className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100 max-w-[200px] sm:max-w-xs">
+      <header className="ml-header flex min-h-[3rem] flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <h1 className="truncate text-sm font-semibold tracking-tight max-w-[180px] sm:max-w-xs">
             {activeSession?.title || 'New Chat'}
           </h1>
           <span
             title={wsConnected ? 'WebSocket connected' : 'WebSocket disconnected'}
             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
               wsConnected
-                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                : 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                ? 'bg-emerald-500/12 text-emerald-500'
+                : 'ml-subtle opacity-60'
             }`}
           >
-            {wsConnected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+            {wsConnected ? <Wifi className="h-2.5 w-2.5" /> : <WifiOff className="h-2.5 w-2.5" />}
             {wsConnected ? 'Live' : 'Idle'}
           </span>
         </div>
 
         {/* Controls */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           {/* Compact Model Selector (.env Main Models + Deployable Local Qwen3.5) */}
           <div ref={modelMenuRef} className="relative">
             <button

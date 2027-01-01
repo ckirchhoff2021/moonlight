@@ -69,16 +69,23 @@ export const InspectorPanel: React.FC = () => {
 
   if (!inspectorOpen) return null;
 
-  const tabs: Array<{ id: typeof inspectorTab; label: string; count?: number; icon: React.FC<{ className?: string }> }> = [
-    { id: 'artifacts', label: 'Artifacts', count: artifacts.length, icon: Package },
-    { id: 'files', label: 'Files', count: sessionFiles?.files.length || 0, icon: FileDiff },
+  const tabs: Array<{
+    id: typeof inspectorTab;
+    label: string;
+    hint: string;
+    count?: number;
+    icon: React.FC<{ className?: string }>;
+  }> = [
+    { id: 'artifacts', label: '产物', hint: '对话生成的图片、音频、视频与报告', count: artifacts.length, icon: Package },
+    { id: 'files', label: '变更', hint: '当前工作区 Git 文件改动与 Diff', count: sessionFiles?.files.length || 0, icon: FileDiff },
     {
       id: 'tasks',
-      label: 'Tasks',
+      label: '任务',
+      hint: '外部 CLI 与后台异步任务队列',
       count: tasks.filter((t) => t.status === 'running' || t.status === 'queued').length,
       icon: ListTodo,
     },
-    { id: 'context', label: 'Context', icon: Brain },
+    { id: 'context', label: '上下文', hint: '当前引擎、Obsidian 知识库引用与记忆', icon: Brain },
   ];
 
   const handleCancelTask = async (id: string) => {
@@ -92,43 +99,47 @@ export const InspectorPanel: React.FC = () => {
   };
 
   return (
-    <aside className="flex h-full w-80 xl:w-96 shrink-0 flex-col border-l bg-white dark:bg-[#0c0f16]">
-      <div className="flex items-center justify-between border-b px-3 py-2.5">
-        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          Inspector
+    <aside className="ml-panel flex h-full w-72 xl:w-80 shrink-0 flex-col border-l">
+      <div className="flex h-11 items-center justify-between border-b px-3.5">
+        <span className="text-[11px] font-semibold tracking-wide opacity-70">
+          检视面板 · Inspector
         </span>
         <button
           onClick={() => setInspectorOpen(false)}
-          title="Collapse inspector"
-          className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          title="收起右侧面板"
+          className="rounded-lg p-1 opacity-60 hover:opacity-100 ml-subtle transition-opacity"
         >
-          <X className="h-4 w-4" />
+          <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
-      {/* Tabs */}
-      <div className="grid grid-cols-4 border-b px-1.5 py-1.5 gap-1">
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          const active = inspectorTab === t.id;
-          return (
-            <button
-              key={t.id}
-              onClick={() => setInspectorTab(t.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${
-                active
-                  ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/60'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>
-                {t.label}
-                {t.count !== undefined && t.count > 0 ? ` (${t.count})` : ''}
-              </span>
-            </button>
-          );
-        })}
+      {/* Segmented Tabs */}
+      <div className="border-b px-2.5 py-2">
+        <div className="ml-subtle grid grid-cols-4 rounded-xl p-1 gap-0.5">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = inspectorTab === t.id;
+            return (
+              <button
+                key={t.id}
+                onClick={() => setInspectorTab(t.id)}
+                title={t.hint}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-all ${
+                  active
+                    ? 'ml-card shadow-sm font-semibold'
+                    : 'opacity-65 hover:opacity-100'
+                }`}
+                style={active ? { color: 'var(--ml-accent-fg)' } : undefined}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>
+                  {t.label}
+                  {t.count !== undefined && t.count > 0 ? ` ${t.count}` : ''}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Body */}
@@ -136,8 +147,12 @@ export const InspectorPanel: React.FC = () => {
         {inspectorTab === 'artifacts' && (
           <>
             {artifacts.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-400">
-                Generated images, audio, video, and reports will appear here.
+              <div className="ml-subtle rounded-2xl border border-dashed px-4 py-8 text-center space-y-1.5">
+                <Package className="mx-auto h-5 w-5 opacity-45" />
+                <div className="text-xs font-medium opacity-75">产物预览（Artifacts）</div>
+                <div className="text-[11px] opacity-55 leading-relaxed">
+                  本会话生成的图片、语音、视频、HTML 报告会集中归档在这里，方便回看与下载。
+                </div>
               </div>
             ) : (
               artifacts.map((art) => <ArtifactPreview key={art.id} artifact={art} compact />)

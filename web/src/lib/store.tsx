@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { getThemeMeta, isValidThemeId, type ThemeId } from './themes';
 import { SessionSocket } from './ws';
 import type {
   ApprovalDecision,
@@ -33,6 +34,8 @@ export interface ToastItem {
 
 interface AppContextValue {
   theme: 'dark' | 'light';
+  themeId: ThemeId;
+  setThemeId: (id: ThemeId) => void;
   toggleTheme: () => void;
   page: NavPage;
   setPage: (p: NavPage) => void;
@@ -100,10 +103,13 @@ const AppContext = createContext<AppContextValue | null>(null);
 const DEFAULT_CWD = '/Users/chenxiang/Downloads/Git/moonlight';
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    const saved = localStorage.getItem('moonlight_theme');
-    return saved === 'light' ? 'light' : 'dark';
+  const [themeId, setThemeIdState] = useState<ThemeId>(() => {
+    const saved = localStorage.getItem('moonlight_theme_id');
+    if (isValidThemeId(saved)) return saved;
+    const legacy = localStorage.getItem('moonlight_theme');
+    return legacy === 'light' ? 'paper' : 'moonlight';
   });
+  const theme: 'dark' | 'light' = getThemeMeta(themeId).mode;
   const [page, setPage] = useState<NavPage>('chat');
   const [cwd, setCwd] = useState<string>(() => localStorage.getItem('moonlight_cwd') || DEFAULT_CWD);
   const [sessions, setSessions] = useState<SessionDTO[]>([]);
@@ -139,20 +145,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
+    const meta = getThemeMeta(themeId);
+    root.dataset.theme = themeId;
+    if (meta.mode === 'dark') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
-    localStorage.setItem('moonlight_theme', theme);
-  }, [theme]);
+    localStorage.setItem('moonlight_theme_id', themeId);
+    localStorage.setItem('moonlight_theme', meta.mode);
+  }, [themeId]);
 
   useEffect(() => {
     localStorage.setItem('moonlight_cwd', cwd);
   }, [cwd]);
 
+  const setThemeId = useCallback((id: ThemeId) => {
+    setThemeIdState(id);
+  }, []);
+
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setThemeIdState((prev) => (getThemeMeta(prev).mode === 'dark' ? 'paper' : 'moonlight'));
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -838,6 +851,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     <AppContext.Provider
       value={{
         theme,
+        themeId,
+        setThemeId,
         toggleTheme,
         page,
         setPage,
