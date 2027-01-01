@@ -549,3 +549,64 @@ export interface StreamTurnBlock {
   status: 'running' | 'completed' | 'failed' | 'cancelled';
   error?: string;
 }
+
+// Workspace Folder Picker, Tree Explorer & File Preview
+export interface WorkspacePickResp {
+  ok: boolean;
+  cancelled?: boolean;
+  path?: string;
+  error?: string;
+}
+
+export interface WorkspaceBookmark {
+  label: string;
+  path: string;
+}
+
+export interface WorkspaceDirEntry {
+  name: string;
+  path: string;
+  is_git_repo: boolean;
+}
+
+export interface WorkspaceBrowseResp {
+  path: string;
+  name: string;
+  parent: string | null;
+  is_git_repo: boolean;
+  bookmarks: WorkspaceBookmark[];
+  directories: WorkspaceDirEntry[];
+}
+
+export interface WorkspaceTreeEntry {
+  name: string;
+  rel_path: string;
+  is_dir: boolean;
+  size: number;
+  ext: string;
+  is_binary_hint: boolean;
+  git_status: 'M' | 'A' | 'D' | '?' | null;
+}
+
+export interface WorkspaceTreeResp {
+  cwd: string;
+  rel_path: string;
+  is_git_repo: boolean;
+  query: string;
+  entries: WorkspaceTreeEntry[];
+  truncated: boolean;
+}
+
+export interface WorkspaceFilePreviewResp {
+  cwd: string;
+  rel_path: string;
+  name: string;
+  kind: 'code' | 'markdown' | 'text' | 'image' | 'audio' | 'video' | 'pdf' | 'binary';
+  language: string;
+  mime_type: string;
+  size_bytes: number;
+  line_count: number;
+  truncated: boolean;
+  content: string | null;
+  preview_url: string | null;
+}

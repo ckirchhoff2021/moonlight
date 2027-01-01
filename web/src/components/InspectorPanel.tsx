@@ -3,7 +3,6 @@ import {
   BookOpen,
   Brain,
   FileDiff,
-  FolderGit2,
   ListTodo,
   Package,
   RefreshCw,
@@ -14,7 +13,7 @@ import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import type { KBCitation, MemoryDTO } from '../lib/types';
 import { ArtifactPreview } from './ArtifactPreview';
-import { DiffViewer } from './DiffViewer';
+import { WorkspaceFilesPanel } from './WorkspaceFilesPanel';
 
 export const InspectorPanel: React.FC = () => {
   const {
@@ -24,7 +23,6 @@ export const InspectorPanel: React.FC = () => {
     setInspectorTab,
     artifacts,
     sessionFiles,
-    refreshSessionFiles,
     tasks,
     refreshTasks,
     activeSession,
@@ -77,7 +75,7 @@ export const InspectorPanel: React.FC = () => {
     icon: React.FC<{ className?: string }>;
   }> = [
     { id: 'artifacts', label: 'Artifacts', hint: 'Generated images, audio, video, and reports', count: artifacts.length, icon: Package },
-    { id: 'files', label: 'Files', hint: 'Modified workspace files and Git diffs', count: sessionFiles?.files.length || 0, icon: FileDiff },
+    { id: 'files', label: 'Files', hint: 'Browse workspace files, preview code, and view Git diffs', count: sessionFiles?.files.length || 0, icon: FileDiff },
     {
       id: 'tasks',
       label: 'Tasks',
@@ -160,48 +158,7 @@ export const InspectorPanel: React.FC = () => {
           </>
         )}
 
-        {inspectorTab === 'files' && (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                <FolderGit2 className="h-3.5 w-3.5 text-indigo-500" />
-                <span>{sessionFiles?.is_git_repo ? 'Git workspace diff' : 'Workspace files'}</span>
-              </div>
-              <button
-                onClick={() => void refreshSessionFiles()}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-                title="Refresh"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            {!sessionFiles || sessionFiles.files.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-400">No modified files detected in workspace.</div>
-            ) : (
-              sessionFiles.files.map((f) => (
-                <div key={f.path} className="space-y-1.5">
-                  <div className="flex items-center justify-between rounded-lg border bg-slate-50 px-2.5 py-1.5 text-xs dark:bg-slate-900/60">
-                    <span className="truncate font-mono text-[11px]" title={f.path}>
-                      {f.path}
-                    </span>
-                    <span
-                      className={`ml-2 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                        f.status === 'A'
-                          ? 'bg-emerald-500/15 text-emerald-600'
-                          : f.status === 'D'
-                            ? 'bg-rose-500/15 text-rose-600'
-                            : 'bg-amber-500/15 text-amber-600'
-                      }`}
-                    >
-                      {f.status}
-                    </span>
-                  </div>
-                  {f.diff && <DiffViewer diff={f.diff} title={f.path} defaultCollapsed />}
-                </div>
-              ))
-            )}
-          </div>
-        )}
+        {inspectorTab === 'files' && <WorkspaceFilesPanel />}
 
         {inspectorTab === 'tasks' && (
           <div className="space-y-2.5">

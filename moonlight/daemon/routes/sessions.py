@@ -711,7 +711,12 @@ async def update_session(
     if "title" in req.model_fields_set and req.title is not None:
         kwargs["title"] = req.title
     if "cwd" in req.model_fields_set and req.cwd is not None:
-        kwargs["cwd"] = req.cwd
+        raw_cwd = req.cwd.strip()
+        if raw_cwd.startswith("~"):
+            raw_cwd = os.path.expanduser(raw_cwd)
+        if os.path.isdir(raw_cwd):
+            raw_cwd = os.path.realpath(raw_cwd)
+        kwargs["cwd"] = raw_cwd
     if "engine" in req.model_fields_set and req.engine is not None:
         kwargs["engine"] = req.engine
     if "mode" in req.model_fields_set and req.mode is not None:

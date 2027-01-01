@@ -41,6 +41,11 @@ interface AppContextValue {
   setPage: (p: NavPage) => void;
   cwd: string;
   setCwd: (cwd: string) => void;
+  recentWorkspaces: string[];
+  workspacePickerOpen: boolean;
+  setWorkspacePickerOpen: (v: boolean) => void;
+  selectWorkspace: (path: string, opts?: { createNewSession?: boolean }) => Promise<void>;
+  openNativeFolderPicker: (opts?: { createNewSession?: boolean }) => Promise<void>;
   sessions: SessionDTO[];
   activeSessionId: string | null;
   activeSession: SessionDTO | null;
@@ -85,6 +90,7 @@ interface AppContextValue {
   deleteSessionById: (id: string) => Promise<void>;
   updateActiveSession: (patch: {
     title?: string;
+    cwd?: string;
     engine?: EngineKind;
     mode?: PermissionMode;
     model_override?: string | null;
@@ -112,6 +118,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const theme: 'dark' | 'light' = getThemeMeta(themeId).mode;
   const [page, setPage] = useState<NavPage>('chat');
   const [cwd, setCwd] = useState<string>(() => localStorage.getItem('moonlight_cwd') || DEFAULT_CWD);
+  const [recentWorkspaces, setRecentWorkspaces] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('moonlight_recent_workspaces');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      '/Users/chenxiang/Downloads/Git/moonlight',
+      '/Users/chenxiang/Downloads/Git/research-cli',
+      '/Users/chenxiang/Downloads/knowledge/knowledge',
+    ];
+  });
+  const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionDTO[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [activeSession, setActiveSession] = useState<SessionDTO | null>(null);
@@ -159,6 +182,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem('moonlight_cwd', cwd);
   }, [cwd]);
+
+  const recordRecentWorkspace = useCallback((path: string) => {
+    const cleaned = path.trim();
+    if (!cleaned) return;
+    setRecentWorkspaces((prev) => {
+      const next = [cleaned, ...prev.filter((p) => p !== cleaned)].slice(0, 12);
+      try {
+        localStorage.setItem('moonlight_recent_workspaces', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const setThemeId = useCallback((id: ThemeId) => {
     setThemeIdState(id);
@@ -847,6 +884,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [activeSessionId, loadSessionDetail, pushToast]);
 
+  const selectWorkspace = useCallback(
+    async (nextPath: string, opts?: { createNewSession?: boolean }) => {
+      const cleaned = nextPath.trim();
+      if (!cleaned) return;
+      const folderName = cleaned.split('/').filter(Boolean).pop() || cleaned;
+      setCwd(cleaned);
+      recordRecentWorkspace(cleaned);
+
+      if (opts?.createNewSession) {
+        const created = await createNewSession({ title: `${folderName} Session`, cwd: cleaned });
+        if (created) {
+          api.getSessionFiles(created.id).then(setSessionFiles).catch(() => {});
+          pushToast('success', `Opened new session in ${folderName}`);
+        }
+        return;
+      }
+
+      const sid = activeSessionIdRef.current;
+      if (sid) {
+        try {
+          const updated = await api.updateSession(sid, { cwd: cleaned });
+          setActiveSession(updated);
+          setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+          if (updated.cwd) {
+            setCwd(updated.cwd);
+            recordRecentWorkspace(updated.cwd);
+          }
+          api.getSessionFiles(sid).then(setSessionFiles).catch(() => {});
+          pushToast('success', `Workspace switched to ${folderName}`);
+        } catch (err) {
+          pushToast('error', err instanceof Error ? err.message : 'Failed to update session workspace');
+        }
+      } else {
+        pushToast('success', `Workspace set to ${folderName}`);
+      }
+    },
+    [createNewSession, pushToast, recordRecentWorkspace],
+  );
+
+  const openNativeFolderPicker = useCallback(
+    async (opts?: { createNewSession?: boolean }) => {
+      try {
+        const res = await api.pickWorkspaceFolder(cwd);
+        if (res.ok && res.path) {
+          await selectWorkspace(res.path, opts);
+        } else if (!res.cancelled) {
+          // Fall back to the in-app Folder Browser modal if native picker isn't available
+          setWorkspacePickerOpen(true);
+        }
+      } catch {
+        setWorkspacePickerOpen(true);
+      }
+    },
+    [cwd, selectWorkspace],
+  );
+
+  // Listen for Cmd+O "Open Workspace Folder..." events dispatched by Moonlight.app menu bar
+  useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ path?: string }>).detail;
+      if (detail?.path) {
+        void selectWorkspace(detail.path);
+      }
+    };
+    window.addEventListener('moonlight:workspace-selected', handler);
+    return () => window.removeEventListener('moonlight:workspace-selected', handler);
+  }, [selectWorkspace]);
+
   return (
     <AppContext.Provider
       value={{
@@ -858,6 +963,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPage,
         cwd,
         setCwd,
+        recentWorkspaces,
+        workspacePickerOpen,
+        setWorkspacePickerOpen,
+        selectWorkspace,
+        openNativeFolderPicker,
         sessions,
         activeSessionId,
         activeSession,

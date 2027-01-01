@@ -3,8 +3,11 @@ import {
   Archive,
   BookOpen,
   Check,
+  ChevronDown,
   Cpu,
   FolderOpen,
+  FolderPlus,
+  FolderSearch,
   ListTodo,
   MessageSquare,
   Moon,
@@ -22,13 +25,7 @@ import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import { THEMES, getThemeMeta } from '../lib/themes';
 import type { NavPage, SessionDTO } from '../lib/types';
-
-const PRESET_CWDS = [
-  '/Users/chenxiang/Downloads/Git/moonlight',
-  '/Users/chenxiang/Downloads/Git/research-cli',
-  '/Users/chenxiang/Downloads/knowledge/knowledge',
-  '/Users/chenxiang/Downloads/Git/deep-mind/rsi-cli',
-];
+import { FolderPickerModal } from './FolderPickerModal';
 
 const NAV_ITEMS: Array<{ id: NavPage; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'chat', label: 'Chat', icon: MessageSquare },
@@ -46,7 +43,10 @@ export const Sidebar: React.FC = () => {
     page,
     setPage,
     cwd,
-    setCwd,
+    recentWorkspaces,
+    setWorkspacePickerOpen,
+    selectWorkspace,
+    openNativeFolderPicker,
     sessions,
     activeSessionId,
     selectSession,
@@ -68,6 +68,7 @@ export const Sidebar: React.FC = () => {
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [customCwd, setCustomCwd] = useState(cwd);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const cwdMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!themeMenuOpen) return;
@@ -79,6 +80,24 @@ export const Sidebar: React.FC = () => {
     document.addEventListener('mousedown', onOutside);
     return () => document.removeEventListener('mousedown', onOutside);
   }, [themeMenuOpen]);
+
+  useEffect(() => {
+    if (!cwdMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (cwdMenuRef.current && !cwdMenuRef.current.contains(e.target as Node)) {
+        setCwdMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, [cwdMenuOpen]);
+
+  const workspaceChoices = useMemo(() => {
+    const all = [cwd, ...recentWorkspaces, ...sessions.map((s) => s.cwd)].filter(Boolean);
+    return Array.from(new Set(all)).slice(0, 10);
+  }, [cwd, recentWorkspaces, sessions]);
+
+  const currentFolderName = cwd.split('/').filter(Boolean).pop() || cwd;
 
   const activeThemeMeta = getThemeMeta(themeId);
 
@@ -231,68 +250,131 @@ export const Sidebar: React.FC = () => {
         </div>
       </div>
 
-      {/* Workspace CWD Switcher */}
-      <div className="px-3 py-2.5 border-b relative">
-        <button
-          onClick={() => {
-            setCustomCwd(cwd);
-            setCwdMenuOpen((v) => !v);
-          }}
-          className="flex w-full items-center justify-between gap-2 rounded-lg border bg-slate-50 px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:bg-slate-900/60 dark:hover:bg-slate-800/80 transition-colors"
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-            <span className="truncate font-mono text-[11px] text-slate-700 dark:text-slate-300" title={cwd}>
-              {cwd.split('/').slice(-2).join('/') || cwd}
-            </span>
-          </div>
-          <span className="text-[10px] text-slate-400">CWD</span>
-        </button>
+      {/* Project Workspace Switcher */}
+      <div ref={cwdMenuRef} className="px-3 py-2.5 border-b relative">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setCustomCwd(cwd);
+              setCwdMenuOpen((v) => !v);
+            }}
+            title={`Active project workspace: ${cwd}`}
+            className="flex flex-1 min-w-0 items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 text-left text-xs ml-subtle hover:opacity-95 transition-colors"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
+              <div className="min-w-0">
+                <div className="truncate text-[11px] font-semibold leading-tight">{currentFolderName}</div>
+                <div className="truncate font-mono text-[9px] opacity-55 leading-tight">{cwd}</div>
+              </div>
+            </div>
+            <ChevronDown className={`h-3.5 w-3.5 shrink-0 opacity-50 transition-transform ${cwdMenuOpen ? 'rotate-180' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void openNativeFolderPicker()}
+            title="Open Project Folder... (Cmd+O)"
+            className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl border ml-subtle opacity-80 hover:opacity-100 transition-opacity"
+          >
+            <FolderPlus className="h-3.5 w-3.5" style={{ color: 'var(--ml-accent-fg)' }} />
+          </button>
+        </div>
 
         {cwdMenuOpen && (
-          <div className="absolute left-3 right-3 top-12 z-30 rounded-xl border bg-white p-2.5 shadow-xl dark:bg-[#131720]">
-            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Workspace Directory
+          <div className="ml-card absolute left-3 right-3 top-14 z-40 rounded-2xl border p-2.5 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider opacity-55">
+                Project Workspace
+              </span>
+              <span className="font-mono text-[10px] opacity-45">Cmd+O</span>
             </div>
-            <div className="space-y-1 mb-2">
-              {PRESET_CWDS.map((p) => (
-                <button
-                  key={p}
-                  onClick={() => {
-                    setCwd(p);
-                    setCwdMenuOpen(false);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left font-mono text-[11px] transition-colors ${
-                    cwd === p
-                      ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
-                      : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  <span className="truncate">{p}</span>
-                  {cwd === p && <Check className="h-3 w-3 shrink-0" />}
-                </button>
-              ))}
+
+            <div className="grid grid-cols-2 gap-1.5 mb-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setCwdMenuOpen(false);
+                  void openNativeFolderPicker();
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-xl px-2 py-1.5 text-[11px] font-semibold text-white shadow-sm hover:opacity-95"
+                style={{ background: 'var(--ml-user-bubble)' }}
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                <span>Open Folder...</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCwdMenuOpen(false);
+                  setWorkspacePickerOpen(true);
+                }}
+                className="flex items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-[11px] font-medium ml-subtle hover:opacity-95"
+              >
+                <FolderSearch className="h-3.5 w-3.5" />
+                <span>Browse...</span>
+              </button>
             </div>
-            <div className="flex gap-1">
+
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-50">
+              Recent Workspaces
+            </div>
+            <div className="max-h-44 space-y-0.5 overflow-y-auto mb-2">
+              {workspaceChoices.map((p) => {
+                const name = p.split('/').filter(Boolean).pop() || p;
+                const active = cwd === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => {
+                      void selectWorkspace(p);
+                      setCwdMenuOpen(false);
+                    }}
+                    title={p}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors ${
+                      active ? 'ml-accent-soft' : 'hover:bg-black/5 dark:hover:bg-white/5'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[11px] font-medium">{name}</div>
+                      <div className="truncate font-mono text-[9px] opacity-55">{p}</div>
+                    </div>
+                    {active && <Check className="h-3 w-3 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (customCwd.trim()) {
+                  void selectWorkspace(customCwd.trim());
+                }
+                setCwdMenuOpen(false);
+              }}
+              className="flex gap-1 border-t pt-2"
+            >
               <input
                 value={customCwd}
                 onChange={(e) => setCustomCwd(e.target.value)}
                 placeholder="/path/to/workspace"
-                className="flex-1 rounded-md border bg-slate-50 px-2 py-1 font-mono text-[11px] outline-none focus:border-indigo-500 dark:bg-slate-900"
+                className="flex-1 min-w-0 rounded-lg border px-2 py-1 font-mono text-[11px] outline-none ml-subtle"
               />
               <button
-                onClick={() => {
-                  if (customCwd.trim()) setCwd(customCwd.trim());
-                  setCwdMenuOpen(false);
-                }}
-                className="rounded-md bg-indigo-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-indigo-500"
+                type="submit"
+                className="rounded-lg px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-95"
+                style={{ background: 'var(--ml-user-bubble)' }}
               >
                 Set
               </button>
-            </div>
+            </form>
           </div>
         )}
       </div>
+      <FolderPickerModal />
 
       {/* Global Navigation */}
       <nav className="px-2 py-2 space-y-0.5 border-b">

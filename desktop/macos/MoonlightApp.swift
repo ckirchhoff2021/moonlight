@@ -1,7 +1,7 @@
 import Cocoa
 import WebKit
 
-final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
     private var webView: WKWebView!
     private var daemonURL: URL!
@@ -54,6 +54,46 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         config.websiteDataStore = .default()
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
         config.mediaTypesRequiringUserActionForPlayback = []
+
+        let userContent = WKUserContentController()
+        userContent.add(self, name: "moonlightDesktop")
+        let bridgeJS = """
+        (function() {
+          if (window.__moonlightDesktop) return;
+          const pending = new Map();
+          let seq = 0;
+          window.__moonlightDesktopResolve = function(reqId, payload) {
+            const fn = pending.get(reqId);
+            if (fn) {
+              pending.delete(reqId);
+              fn(payload);
+            }
+          };
+          window.__moonlightDesktop = {
+            isDesktopApp: true,
+            pickFolder: function(initialPath) {
+              return new Promise(function(resolve) {
+                const reqId = 'ml_pick_' + (++seq);
+                pending.set(reqId, resolve);
+                try {
+                  window.webkit.messageHandlers.moonlightDesktop.postMessage({
+                    action: 'pickFolder',
+                    reqId: reqId,
+                    initialPath: initialPath || ''
+                  });
+                } catch (e) {
+                  pending.delete(reqId);
+                  resolve({ ok: false, cancelled: false, error: String(e) });
+                }
+              });
+            }
+          };
+        })();
+        """
+        userContent.addUserScript(
+            WKUserScript(source: bridgeJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        config.userContentController = userContent
 
         webView = WKWebView(frame: window.contentView!.bounds, configuration: config)
         webView.autoresizingMask = [.width, .height]
@@ -134,6 +174,17 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
             withTitle: "Quit Moonlight",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
+        )
+
+        // 1b. File Menu (Open Workspace Folder via Cmd+O)
+        let fileMenuItem = NSMenuItem()
+        mainMenu.addItem(fileMenuItem)
+        let fileMenu = NSMenu(title: "File")
+        fileMenuItem.submenu = fileMenu
+        fileMenu.addItem(
+            withTitle: "Open Workspace Folder...",
+            action: #selector(openWorkspaceFolderAction),
+            keyEquivalent: "o"
         )
 
         // 2. Edit Menu (essential for Cmd+C / Cmd+V / Cmd+A / Cmd+Z in WKWebView)
@@ -333,6 +384,86 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         let logsURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".moonlight/logs")
         NSWorkspace.shared.open(logsURL)
+    }
+
+    @objc private func openWorkspaceFolderAction() {
+        presentWorkspaceFolderPanel(initialPath: nil) { [weak self] selectedPath in
+            guard let self = self, let path = selectedPath else { return }
+            self.dispatchWorkspaceSelectedEvent(path: path)
+        }
+    }
+
+    private func presentWorkspaceFolderPanel(initialPath: String?, completion: @escaping (String?) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else {
+                completion(nil)
+                return
+            }
+            let panel = NSOpenPanel()
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.allowsMultipleSelection = false
+            panel.canCreateDirectories = true
+            panel.prompt = "Open Workspace"
+            panel.message = "Choose a project folder as your Moonlight workspace"
+            if let raw = initialPath, !raw.isEmpty {
+                let expanded = (raw as NSString).expandingTildeInPath
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: expanded, isDirectory: &isDir), isDir.boolValue {
+                    panel.directoryURL = URL(fileURLWithPath: expanded, isDirectory: true)
+                }
+            }
+            panel.beginSheetModal(for: self.window) { response in
+                if response == .OK, let url = panel.url {
+                    completion(url.path)
+                } else {
+                    completion(nil)
+                }
+            }
+        }
+    }
+
+    private func jsonStringLiteral(_ value: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: []),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+
+    private func dispatchWorkspaceSelectedEvent(path: String) {
+        let detailJSON = jsonStringLiteral(["path": path])
+        let js = "window.dispatchEvent(new CustomEvent('moonlight:workspace-selected', { detail: \(detailJSON) }));"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "moonlightDesktop",
+              let body = message.body as? [String: Any],
+              let action = body["action"] as? String else {
+            return
+        }
+        if action == "pickFolder" {
+            let reqId = (body["reqId"] as? String) ?? ""
+            let initialPath = body["initialPath"] as? String
+            presentWorkspaceFolderPanel(initialPath: initialPath) { [weak self] selectedPath in
+                guard let self = self else { return }
+                let payload: [String: Any]
+                if let path = selectedPath {
+                    payload = ["ok": true, "cancelled": false, "path": path]
+                } else {
+                    payload = ["ok": false, "cancelled": true]
+                }
+                let reqJSON = self.jsonStringLiteral([reqId])
+                let payloadJSON = self.jsonStringLiteral(payload)
+                let js = "window.__moonlightDesktopResolve && window.__moonlightDesktopResolve((\(reqJSON))[0], \(payloadJSON));"
+                DispatchQueue.main.async {
+                    self.webView.evaluateJavaScript(js, completionHandler: nil)
+                }
+            }
+        }
     }
 
     @objc private func zoomInAction() {

@@ -25,6 +25,7 @@ from moonlight.daemon.routes import (
     services,
     sessions,
     system,
+    workspace,
 )
 from moonlight.daemon.state import DaemonState, create_daemon_state
 
@@ -116,6 +117,7 @@ def create_app(
     # API & WebSocket Routers
     app.include_router(system.router)
     app.include_router(sessions.router)
+    app.include_router(workspace.router)
     app.include_router(providers.router)
     app.include_router(services.router)
     app.include_router(dispatch.router)

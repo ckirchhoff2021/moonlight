@@ -34,7 +34,20 @@ import type {
   TaskDTO,
   TraceDTO,
   UpdateSessionReq,
+  WorkspaceBrowseResp,
+  WorkspaceFilePreviewResp,
+  WorkspacePickResp,
+  WorkspaceTreeResp,
 } from './types';
+
+declare global {
+  interface Window {
+    __moonlightDesktop?: {
+      isDesktopApp: boolean;
+      pickFolder: (initialPath?: string) => Promise<WorkspacePickResp>;
+    };
+  }
+}
 
 export class ApiError extends Error {
   status: number;
@@ -164,6 +177,40 @@ export const api = {
   // Artifacts & Local Media Previews
   artifactContentUrl: (artifactId: string) => `/api/v1/artifacts/${encodeURIComponent(artifactId)}/content`,
   mediaPreviewUrl: (filePath: string) => `/api/v1/media/preview?path=${encodeURIComponent(filePath)}`,
+
+  // Workspace Folder Picker, Explorer & File Preview
+  pickWorkspaceFolder: async (initialPath?: string): Promise<WorkspacePickResp> => {
+    if (typeof window !== 'undefined' && window.__moonlightDesktop?.pickFolder) {
+      return window.__moonlightDesktop.pickFolder(initialPath);
+    }
+    return request<WorkspacePickResp>('/api/v1/workspace/pick', {
+      method: 'POST',
+      body: JSON.stringify({ initial_path: initialPath || null }),
+    });
+  },
+  browseWorkspaceDirs: (path?: string, showHidden = false) => {
+    const qs = new URLSearchParams();
+    if (path) qs.set('path', path);
+    if (showHidden) qs.set('show_hidden', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<WorkspaceBrowseResp>(`/api/v1/workspace/browse${suffix}`);
+  },
+  getWorkspaceTree: (
+    cwd: string,
+    opts?: { relPath?: string; showHidden?: boolean; query?: string },
+  ) => {
+    const qs = new URLSearchParams({ cwd });
+    if (opts?.relPath) qs.set('rel_path', opts.relPath);
+    if (opts?.showHidden) qs.set('show_hidden', 'true');
+    if (opts?.query) qs.set('query', opts.query);
+    return request<WorkspaceTreeResp>(`/api/v1/workspace/tree?${qs.toString()}`);
+  },
+  getWorkspaceFile: (cwd: string, relPath: string) => {
+    const qs = new URLSearchParams({ cwd, rel_path: relPath });
+    return request<WorkspaceFilePreviewResp>(`/api/v1/workspace/file?${qs.toString()}`);
+  },
+  workspaceRawUrl: (cwd: string, relPath: string) =>
+    `/api/v1/workspace/raw?cwd=${encodeURIComponent(cwd)}&rel_path=${encodeURIComponent(relPath)}`,
 
   // Providers & Routing
   listProviders: async (): Promise<ProviderDTO[]> => {
