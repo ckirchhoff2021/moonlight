@@ -1,6 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import {
   Archive,
   BookOpen,
@@ -19,43 +17,7 @@ import {
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import type { KBIndexNote, KBMountDTO, KBSearchHit, MemoryDTO, MemoryLayer } from '../lib/types';
-
-const OBSIDIAN_EMBED_IMG_RE =
-  /!\[\[([^\]|]+?\.(?:png|jpe?g|webp|gif|svg|bmp|ico|avif))(?:\|([^\]]+))?\]\]/gi;
-
-/** Convert Obsidian `![[image.png|600]]` embeds into standard Markdown images safely. */
-function normalizeObsidianMarkdown(md: string): string {
-  return md.replace(OBSIDIAN_EMBED_IMG_RE, (_full, rawPath: string, rawSize?: string) => {
-    const cleanPath = rawPath.trim();
-    const altBase = cleanPath.split('/').pop() || cleanPath;
-    const alt = rawSize?.trim() ? `${altBase}|${rawSize.trim()}` : altBase;
-    return `![${alt}](<${cleanPath}>)`;
-  });
-}
-
-/** Parse Obsidian `alt|width` / `alt\|width` / `alt|WxH` image sizing syntax. */
-function parseObsidianImageAlt(rawAlt?: string): {
-  label: string;
-  width?: number;
-  height?: number;
-  isFormula: boolean;
-} {
-  const alt = (rawAlt || '').trim();
-  const isFormula = alt.toLowerCase().startsWith('formula');
-  const m = /^(.*?)(?:\\?\|(\d+)(?:x(\d+))?)$/.exec(alt);
-  if (!m) {
-    return { label: alt, isFormula };
-  }
-  const label = m[1].trim();
-  const width = Number.parseInt(m[2], 10);
-  const height = m[3] ? Number.parseInt(m[3], 10) : undefined;
-  return {
-    label,
-    width: Number.isFinite(width) ? width : undefined,
-    height: height && Number.isFinite(height) ? height : undefined,
-    isFormula,
-  };
-}
+import { KBMarkdownView } from '../components/KBMarkdownView';
 
 export const KnowledgeMemoryPage: React.FC = () => {
   const { cwd, injectToChat, pushToast } = useApp();
@@ -76,7 +38,6 @@ export const KnowledgeMemoryPage: React.FC = () => {
   const [noteTitle, setNoteTitle] = useState<string>('');
   const [noteFrontmatter, setNoteFrontmatter] = useState<Record<string, unknown> | null>(null);
   const [loadingNote, setLoadingNote] = useState(false);
-  const [lightboxImg, setLightboxImg] = useState<{ src: string; alt: string } | null>(null);
 
   // Daily Journal Form
   const [dailyEntry, setDailyEntry] = useState('');
@@ -531,18 +492,22 @@ export const KnowledgeMemoryPage: React.FC = () => {
               )}
 
               {/* Note Markdown Preview */}
-              <div className="rounded-2xl border bg-white p-5 dark:bg-[#10141e]">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-                  <div>
-                    <h2 className="text-base font-semibold">{noteTitle || 'Select a note to preview'}</h2>
+              <div className="ml-card rounded-2xl border p-6 shadow-sm">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3.5">
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-bold tracking-tight truncate">
+                      {noteTitle || 'Select a note to preview'}
+                    </h2>
                     {selectedNotePath && (
-                      <div className="font-mono text-[11px] text-slate-400">{selectedNotePath}</div>
+                      <div className="mt-0.5 truncate font-mono text-[11px] opacity-55">
+                        {selectedNotePath}
+                      </div>
                     )}
                   </div>
                   {selectedNotePath && (
                     <button
                       onClick={() => injectToChat(`@kb Please read and summarize [[${selectedNotePath}]] `)}
-                      className="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-600 dark:text-indigo-300"
+                      className="rounded-lg border px-3 py-1.5 text-xs font-medium ml-accent-soft hover:opacity-90 shrink-0"
                     >
                       Reference in Chat
                     </button>
@@ -550,11 +515,11 @@ export const KnowledgeMemoryPage: React.FC = () => {
                 </div>
 
                 {noteFrontmatter && Object.keys(noteFrontmatter).length > 0 && (
-                  <div className="mb-4 flex flex-wrap gap-1.5">
+                  <div className="mb-5 flex flex-wrap gap-1.5">
                     {Object.entries(noteFrontmatter).map(([k, v]) => (
                       <span
                         key={k}
-                        className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                        className="rounded-md border px-2 py-0.5 font-mono text-[10px] opacity-80 ml-subtle"
                       >
                         {k}: {Array.isArray(v) ? v.join(', ') : String(v)}
                       </span>
@@ -563,98 +528,33 @@ export const KnowledgeMemoryPage: React.FC = () => {
                 )}
 
                 {loadingNote ? (
-                  <div className="py-8 text-center text-xs text-slate-400">Loading note...</div>
+                  <div className="py-10 text-center text-xs opacity-55">Loading note...</div>
                 ) : noteContent ? (
-                  <div className="prose prose-sm max-w-none dark:prose-invert">
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      components={{
-                        img({ src, alt }) {
-                          const rawSrc = (src || '').trim();
-                          if (!rawSrc) return null;
-                          const isExternal =
-                            rawSrc.startsWith('http://') ||
-                            rawSrc.startsWith('https://') ||
-                            rawSrc.startsWith('data:') ||
-                            rawSrc.startsWith('/api/');
-                          const resolvedSrc = isExternal
-                            ? rawSrc
-                            : api.kbAssetUrl(rawSrc, selectedNotePath || undefined, selectedMount || undefined);
-                          const parsed = parseObsidianImageAlt(alt);
-                          const isInlineSmall =
-                            parsed.isFormula || (parsed.width !== undefined && parsed.width <= 80);
-
-                          if (isInlineSmall) {
-                            return (
-                              <img
-                                src={resolvedSrc}
-                                alt={parsed.label || 'formula'}
-                                style={
-                                  parsed.isFormula && parsed.width
-                                    ? { height: `${Math.max(14, Math.min(parsed.width, 64))}px`, width: 'auto' }
-                                    : parsed.width
-                                      ? { width: `${parsed.width}px`, height: parsed.height ? `${parsed.height}px` : 'auto' }
-                                      : undefined
-                                }
-                                className="inline-block align-middle mx-0.5 my-0 rounded px-1 py-0.5 dark:bg-white/95"
-                              />
-                            );
-                          }
-
-                          return (
-                            <img
-                              src={resolvedSrc}
-                              alt={parsed.label || rawSrc.split('/').pop() || 'Knowledge base image'}
-                              loading="lazy"
-                              onClick={() =>
-                                setLightboxImg({
-                                  src: resolvedSrc,
-                                  alt: parsed.label || rawSrc.split('/').pop() || 'Image preview',
-                                })
-                              }
-                              style={
-                                parsed.width
-                                  ? {
-                                      maxWidth: '100%',
-                                      width: `${parsed.width}px`,
-                                      height: parsed.height ? `${parsed.height}px` : 'auto',
-                                    }
-                                  : undefined
-                              }
-                              className="my-3 max-w-full rounded-xl border bg-white/95 p-1 shadow-sm cursor-zoom-in transition-transform hover:opacity-95"
-                            />
-                          );
-                        },
-                      }}
-                    >
-                      {normalizeObsidianMarkdown(noteContent)}
-                    </ReactMarkdown>
-                  </div>
+                  <KBMarkdownView
+                    content={noteContent}
+                    notePath={selectedNotePath || undefined}
+                    mount={selectedMount || undefined}
+                    onOpenWikilink={(target) => {
+                      const clean = target.split('#')[0].trim();
+                      if (!clean) return;
+                      const match = notes.find(
+                        (n) =>
+                          n.path === clean ||
+                          n.path === `${clean}.md` ||
+                          n.path.endsWith(`/${clean}.md`) ||
+                          n.path.endsWith(`/${clean}`) ||
+                          n.title === clean,
+                      );
+                      if (match) {
+                        void openNote(match.path);
+                      } else {
+                        pushToast('info', `Linked note not found: ${clean}`);
+                      }
+                    }}
+                  />
                 ) : (
-                  <div className="py-12 text-center text-xs text-slate-400">
+                  <div className="py-12 text-center text-xs opacity-55">
                     Browse research/ or daily/ on the left, or run a hybrid search above.
-                  </div>
-                )}
-
-                {lightboxImg && (
-                  <div
-                    onClick={() => setLightboxImg(null)}
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setLightboxImg(null)}
-                      title="Close preview"
-                      className="absolute right-5 top-5 rounded-full bg-white/15 p-2 text-white hover:bg-white/25"
-                    >
-                      <X className="h-5 w-5" />
-                    </button>
-                    <img
-                      src={lightboxImg.src}
-                      alt={lightboxImg.alt}
-                      onClick={(e) => e.stopPropagation()}
-                      className="max-h-[90vh] max-w-[90vw] rounded-xl bg-white p-2 object-contain shadow-2xl"
-                    />
                   </div>
                 )}
               </div>

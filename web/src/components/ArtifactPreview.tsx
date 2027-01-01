@@ -58,10 +58,11 @@ function sanitizeSvg(rawSvg: string): string {
 }
 
 export const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
-  const uid = useId().replace(/:/g, '_');
+  const uid = useId().replace(/[^a-zA-Z0-9_]/g, '_');
   const [svg, setSvg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [showRaw, setShowRaw] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -70,12 +71,14 @@ export const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
       try {
         const mermaidMod = await import('mermaid');
         const mermaid = mermaidMod.default;
+        const isDark = document.documentElement.classList.contains('dark');
         mermaid.initialize({
           startOnLoad: false,
-          theme: document.documentElement.classList.contains('dark') ? 'dark' : 'default',
+          theme: isDark ? 'dark' : 'default',
           securityLevel: 'strict',
+          flowchart: { useMaxWidth: true },
         });
-        const rendered = await mermaid.render(`mmd_${uid}`, code);
+        const rendered = await mermaid.render(`mmd_${uid}_${Date.now().toString(36)}`, code);
         const safeSvg = sanitizeSvg(rendered.svg);
         if (active) {
           if (safeSvg) setSvg(safeSvg);
@@ -91,30 +94,67 @@ export const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
   }, [code, uid]);
 
   return (
-    <div className="my-2 overflow-hidden rounded-xl border bg-slate-50 dark:bg-[#0b0e14]">
-      <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-        <span className="font-mono font-medium">Mermaid Diagram</span>
-        <button
-          onClick={() => setShowRaw((v) => !v)}
-          className="rounded px-2 py-0.5 hover:bg-slate-200 dark:hover:bg-slate-800"
-        >
-          {showRaw ? 'Rendered' : 'Source'}
-        </button>
+    <>
+      <div className="my-4 overflow-hidden rounded-xl border ml-card shadow-sm">
+        <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] ml-subtle">
+          <span className="font-mono font-medium opacity-75">Mermaid Diagram</span>
+          <div className="flex items-center gap-1">
+            {!showRaw && svg && !err && (
+              <button
+                type="button"
+                onClick={() => setExpanded(true)}
+                title="Expand diagram"
+                className="rounded px-2 py-0.5 opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10"
+              >
+                Expand
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowRaw((v) => !v)}
+              className="rounded px-2 py-0.5 opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              {showRaw ? 'Diagram' : 'Source'}
+            </button>
+          </div>
+        </div>
+        {!showRaw && svg && !err ? (
+          <div
+            onClick={() => setExpanded(true)}
+            title="Click to expand diagram"
+            className="overflow-x-auto p-4 flex justify-center cursor-zoom-in [&>svg]:max-w-full [&>svg]:h-auto"
+            dangerouslySetInnerHTML={{ __html: svg }}
+          />
+        ) : (
+          <div className="p-3">
+            {err && !showRaw && (
+              <div className="mb-2 text-[11px] text-amber-500">Preview fallback ({err})</div>
+            )}
+            <pre className="overflow-x-auto font-mono text-xs opacity-80">{code}</pre>
+          </div>
+        )}
       </div>
-      {!showRaw && svg && !err ? (
+
+      {expanded && svg && (
         <div
-          className="overflow-x-auto p-4 flex justify-center"
-          dangerouslySetInnerHTML={{ __html: svg }}
-        />
-      ) : (
-        <div className="p-3">
-          {err && !showRaw && (
-            <div className="mb-2 text-[11px] text-amber-500">Preview fallback ({err})</div>
-          )}
-          <pre className="overflow-x-auto font-mono text-xs text-slate-700 dark:text-slate-300">{code}</pre>
+          onClick={() => setExpanded(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            className="absolute right-5 top-5 rounded-full bg-white/15 p-2 text-white hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="ml-card max-h-[90vh] max-w-[92vw] overflow-auto rounded-2xl border p-6 shadow-2xl [&>svg]:max-w-none"
+            dangerouslySetInnerHTML={{ __html: svg }}
+          />
         </div>
       )}
-    </div>
+    </>
   );
 };
 
