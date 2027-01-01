@@ -1,0 +1,703 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Cpu,
+  FileText,
+  Paperclip,
+  Send,
+  Sparkles,
+  Square,
+  Terminal,
+  UploadCloud,
+  X,
+} from 'lucide-react';
+import { api } from '../lib/api';
+import { useApp } from '../lib/store';
+import type { AttachmentRef, EngineKind, PermissionMode } from '../lib/types';
+
+interface SuggestionItem {
+  id: string;
+  label: string;
+  description: string;
+  insertText: string;
+  executeImmediately?: () => Promise<void> | void;
+  kind: 'slash' | 'cli' | 'skill' | 'service' | 'file' | 'kb' | 'memory';
+}
+
+export const Composer: React.FC = () => {
+  const {
+    activeSessionId,
+    composerDraft,
+    setComposerDraft,
+    sendChatMessage,
+    cancelActiveTurn,
+    streamTurn,
+    clis,
+    skills,
+    services,
+    sessionFiles,
+    cwd,
+    createNewSession,
+    updateActiveSession,
+    compactActiveSession,
+    refreshServicesAndMemory,
+    refreshTasks,
+    pushToast,
+    setPage,
+  } = useApp();
+
+  const [attachments, setAttachments] = useState<AttachmentRef[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [dismissedPopup, setDismissedPopup] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isGenerating = streamTurn?.status === 'running';
+
+  const slashCommands: SuggestionItem[] = useMemo(
+    () => [
+      {
+        id: 'slash_mode_plan',
+        label: '/mode plan',
+        description: 'Switch to read-only planning mode',
+        insertText: '/mode plan',
+        kind: 'slash',
+        executeImmediately: () => updateActiveSession({ mode: 'plan' }),
+      },
+      {
+        id: 'slash_mode_accept',
+        label: '/mode accept-edits',
+        description: 'Auto-approve workspace edits, ask on risky shell/CLI',
+        insertText: '/mode accept-edits',
+        kind: 'slash',
+        executeImmediately: () => updateActiveSession({ mode: 'accept-edits' }),
+      },
+      {
+        id: 'slash_mode_auto',
+        label: '/mode auto',
+        description: 'Full auto mode (dangerous blacklist still blocked)',
+        insertText: '/mode auto',
+        kind: 'slash',
+        executeImmediately: () => updateActiveSession({ mode: 'auto' }),
+      },
+      {
+        id: 'slash_engine_deepagents',
+        label: '/engine deepagents',
+        description: 'Switch runtime engine to deepagents',
+        insertText: '/engine deepagents',
+        kind: 'slash',
+        executeImmediately: () => updateActiveSession({ engine: 'deepagents' }),
+      },
+      {
+        id: 'slash_engine_native',
+        label: '/engine native',
+        description: 'Switch runtime engine to lightweight native ReAct',
+        insertText: '/engine native',
+        kind: 'slash',
+        executeImmediately: () => updateActiveSession({ engine: 'native' }),
+      },
+      {
+        id: 'slash_model',
+        label: '/model ',
+        description: 'Set model override (e.g. local_qwen/qwen35-9b)',
+        insertText: '/model ',
+        kind: 'slash',
+      },
+      {
+        id: 'slash_dispatch',
+        label: '/dispatch ',
+        description: 'Dispatch task to external CLI (e.g. /dispatch codex "...")',
+        insertText: '/dispatch ',
+        kind: 'slash',
+      },
+      {
+        id: 'slash_skill',
+        label: '/skill ',
+        description: 'Invoke a local skill by name',
+        insertText: '/skill ',
+        kind: 'slash',
+      },
+      {
+        id: 'slash_service',
+        label: '/service ',
+        description: 'Target an offline inference service',
+        insertText: '/service ',
+        kind: 'slash',
+      },
+      {
+        id: 'slash_kb',
+        label: '/kb ',
+        description: 'Query Obsidian knowledge base',
+        insertText: '/kb ',
+        kind: 'slash',
+      },
+      {
+        id: 'slash_daily',
+        label: '/daily ',
+        description: 'Append entry to today Obsidian daily journal',
+        insertText: '/daily ',
+        kind: 'slash',
+      },
+      {
+        id: 'slash_learn',
+        label: '/learn',
+        description: 'Reflect on this session into L1 evolution proposals',
+        insertText: '/learn',
+        kind: 'slash',
+        executeImmediately: async () => {
+          if (!activeSessionId) return;
+          const res = await api.triggerReflect(activeSessionId);
+          pushToast('success', `Generated ${res.proposals?.length ?? 0} L1 reflection proposal(s)`);
+        },
+      },
+      {
+        id: 'slash_evolve',
+        label: '/evolve',
+        description: 'Open Self-Evolution workspace',
+        insertText: '/evolve',
+        kind: 'slash',
+        executeImmediately: () => setPage('evolution'),
+      },
+      {
+        id: 'slash_compact',
+        label: '/compact',
+        description: 'Summarize older turns to save context tokens',
+        insertText: '/compact',
+        kind: 'slash',
+        executeImmediately: () => compactActiveSession(),
+      },
+      {
+        id: 'slash_clear',
+        label: '/clear',
+        description: 'Start a fresh session in current workspace',
+        insertText: '/clear',
+        kind: 'slash',
+        executeImmediately: async () => {
+          await createNewSession();
+        },
+      },
+    ],
+    [activeSessionId, compactActiveSession, createNewSession, pushToast, setPage, updateActiveSession],
+  );
+
+  const mentionItems: SuggestionItem[] = useMemo(() => {
+    const items: SuggestionItem[] = [
+      {
+        id: 'ref_kb',
+        label: '@kb ',
+        description: 'Reference Obsidian knowledge base notes',
+        insertText: '@kb ',
+        kind: 'kb',
+      },
+      {
+        id: 'ref_memory',
+        label: '@memory ',
+        description: 'Recall from multi-layer episodic/user memory',
+        insertText: '@memory ',
+        kind: 'memory',
+      },
+      {
+        id: 'ref_file',
+        label: '@file:',
+        description: 'Reference a file in the current workspace',
+        insertText: '@file:',
+        kind: 'file',
+      },
+    ];
+
+    for (const c of clis) {
+      items.push({
+        id: `cli_${c.name}`,
+        label: `@${c.name}`,
+        description: `${c.description || c.category} (${c.available ? 'ready' : 'unavailable'})`,
+        insertText: `@${c.name} `,
+        kind: 'cli',
+      });
+    }
+    for (const s of skills) {
+      items.push({
+        id: `skill_${s.name}`,
+        label: `@skill:${s.name}`,
+        description: s.description || s.category,
+        insertText: `@skill:${s.name} `,
+        kind: 'skill',
+      });
+    }
+    for (const svc of services) {
+      items.push({
+        id: `svc_${svc.id}`,
+        label: `@service:${svc.id}`,
+        description: `${svc.model_name} (:${svc.port}, ${svc.status})`,
+        insertText: `@service:${svc.id} `,
+        kind: 'service',
+      });
+    }
+    for (const f of sessionFiles?.files || []) {
+      items.push({
+        id: `file_${f.path}`,
+        label: `@file:${f.path}`,
+        description: `Modified file (${f.status})`,
+        insertText: `@file:${f.path} `,
+        kind: 'file',
+      });
+    }
+    return items;
+  }, [clis, services, sessionFiles?.files, skills]);
+
+  const activeSuggestions = useMemo(() => {
+    if (dismissedPopup) return [];
+    const text = composerDraft;
+    if (text.startsWith('/') && !text.includes('\n')) {
+      const q = text.toLowerCase();
+      return slashCommands.filter((c) => c.label.toLowerCase().includes(q)).slice(0, 8);
+    }
+    const match = /(?:^|\s)(@[^\s]*)$/.exec(text);
+    if (match) {
+      const token = match[1].toLowerCase();
+      return mentionItems.filter((m) => m.label.toLowerCase().includes(token)).slice(0, 10);
+    }
+    return [];
+  }, [composerDraft, dismissedPopup, mentionItems, slashCommands]);
+
+  const applySuggestion = async (item: SuggestionItem) => {
+    if (item.kind === 'slash') {
+      if (item.executeImmediately) {
+        setComposerDraft('');
+        setDismissedPopup(true);
+        try {
+          await item.executeImmediately();
+        } catch (err) {
+          pushToast('error', err instanceof Error ? err.message : 'Command failed');
+        }
+        return;
+      }
+      setComposerDraft(item.insertText);
+    } else {
+      setComposerDraft(composerDraft.replace(/(?:^|\s)@[^\s]*$/, (full) => {
+        const leading = full.startsWith(' ') ? ' ' : '';
+        return `${leading}${item.insertText}`;
+      }));
+    }
+    setDismissedPopup(true);
+    textareaRef.current?.focus();
+  };
+
+  const handleUploadFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setUploading(true);
+    try {
+      let sid = activeSessionId;
+      if (!sid) {
+        const created = await createNewSession();
+        if (!created) return;
+        sid = created.id;
+      }
+      for (const file of arr) {
+        const uploaded = await api.uploadAttachment(sid, file);
+        setAttachments((prev) => [
+          ...prev,
+          {
+            id: uploaded.id,
+            filename: uploaded.filename,
+            path: uploaded.path,
+            mime_type: uploaded.mime_type,
+          },
+        ]);
+      }
+      pushToast('success', `Uploaded ${arr.length} file(s)`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleSend = async () => {
+    const trimmed = composerDraft.trim();
+    if (!trimmed && attachments.length === 0) return;
+    if (isGenerating) return;
+
+    // Client-side slash command execution
+    if (trimmed === '/compact') {
+      setComposerDraft('');
+      await compactActiveSession();
+      return;
+    }
+    if (trimmed === '/learn') {
+      if (!activeSessionId) {
+        pushToast('info', 'Start a session first before running /learn');
+        return;
+      }
+      setComposerDraft('');
+      try {
+        const res = await api.triggerReflect(activeSessionId);
+        pushToast('success', `L1 reflection created ${res.proposals?.length ?? 0} proposal(s)`);
+      } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : '/learn failed');
+      }
+      return;
+    }
+    if (trimmed === '/clear') {
+      setComposerDraft('');
+      await createNewSession();
+      return;
+    }
+    if (trimmed === '/evolve') {
+      setComposerDraft('');
+      setPage('evolution');
+      return;
+    }
+    if (trimmed.startsWith('/mode ')) {
+      const m = trimmed.slice(6).trim() as PermissionMode;
+      if (m === 'plan' || m === 'accept-edits' || m === 'auto') {
+        setComposerDraft('');
+        await updateActiveSession({ mode: m });
+        pushToast('success', `Mode switched to ${m}`);
+        return;
+      }
+    }
+    if (trimmed.startsWith('/engine ')) {
+      const e = trimmed.slice(8).trim() as EngineKind;
+      if (e === 'deepagents' || e === 'native') {
+        setComposerDraft('');
+        await updateActiveSession({ engine: e });
+        pushToast('success', `Engine switched to ${e}`);
+        return;
+      }
+    }
+    if (trimmed.startsWith('/model ')) {
+      const model = trimmed.slice(7).trim();
+      setComposerDraft('');
+      await updateActiveSession({ model_override: model || null });
+      pushToast('success', model ? `Model set to ${model}` : 'Model reset to default');
+      return;
+    }
+    if (trimmed.startsWith('/daily ')) {
+      const entry = trimmed.slice(7).trim();
+      if (entry) {
+        setComposerDraft('');
+        try {
+          const res = await api.appendDailyKB(entry, 'done');
+          pushToast('success', `Appended to daily journal${res.path ? ` (${res.path})` : ''}`);
+        } catch (err) {
+          pushToast('error', err instanceof Error ? err.message : 'Failed to append daily journal');
+        }
+        return;
+      }
+    }
+    if (trimmed === '/dispatch') {
+      pushToast('info', 'Usage: /dispatch <cli_name> <prompt>');
+      return;
+    }
+    if (trimmed === '/service') {
+      pushToast('info', 'Usage: /service <service_id> <start|stop|preload|unload>');
+      return;
+    }
+    if (trimmed === '/kb') {
+      pushToast('info', 'Usage: /kb <query>');
+      return;
+    }
+    if (trimmed === '/skill') {
+      pushToast('info', 'Usage: /skill <skill_name> [task]');
+      return;
+    }
+    if (trimmed.startsWith('/dispatch ')) {
+      const rest = trimmed.slice(10).trim();
+      const spaceIdx = rest.indexOf(' ');
+      if (spaceIdx <= 0) {
+        pushToast('info', 'Usage: /dispatch <cli_name> <prompt>');
+        return;
+      }
+      const cliName = rest.slice(0, spaceIdx).trim();
+      const prompt = rest.slice(spaceIdx + 1).trim();
+      if (!prompt) {
+        pushToast('info', 'Usage: /dispatch <cli_name> <prompt>');
+        return;
+      }
+      setComposerDraft('');
+      try {
+        const res = await api.dispatchCLI({
+          cli_name: cliName,
+          prompt_or_args: prompt,
+          cwd,
+          session_id: activeSessionId || undefined,
+          background: true,
+        });
+        await refreshTasks();
+        pushToast('success', `Dispatched ${cliName} (Task ${res.task_id})`);
+      } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : 'Dispatch failed');
+      }
+      return;
+    }
+    if (trimmed.startsWith('/service ')) {
+      const parts = trimmed.slice(9).trim().split(/\s+/);
+      const serviceId = parts[0];
+      const action = (parts[1] || 'start') as 'start' | 'stop' | 'preload' | 'unload';
+      if (!serviceId || !['start', 'stop', 'preload', 'unload'].includes(action)) {
+        pushToast('info', 'Usage: /service <service_id> <start|stop|preload|unload>');
+        return;
+      }
+      setComposerDraft('');
+      try {
+        await api.serviceAction(serviceId, action);
+        await refreshServicesAndMemory();
+        pushToast('success', `Service ${serviceId}: ${action} requested`);
+      } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : `Service ${action} failed`);
+      }
+      return;
+    }
+    if (trimmed.startsWith('/kb ')) {
+      const query = trimmed.slice(4).trim();
+      if (!query) {
+        pushToast('info', 'Usage: /kb <query>');
+        return;
+      }
+      setComposerDraft('');
+      try {
+        const res = await api.searchKB(query, undefined, 5);
+        const top = res.hits?.[0];
+        if (top) {
+          pushToast(
+            'success',
+            `KB (${res.mode || 'hybrid'}): ${res.hits.length} hit(s) — top: ${top.title || top.path}`,
+          );
+          await sendChatMessage(`@kb ${query}`);
+        } else {
+          pushToast('info', `No KB matches for "${query}"`);
+        }
+      } catch (err) {
+        pushToast('error', err instanceof Error ? err.message : 'KB query failed');
+      }
+      return;
+    }
+    if (trimmed.startsWith('/skill ')) {
+      const rest = trimmed.slice(7).trim();
+      if (!rest) {
+        pushToast('info', 'Usage: /skill <skill_name> [task]');
+        return;
+      }
+      const spaceIdx = rest.indexOf(' ');
+      const skillName = spaceIdx > 0 ? rest.slice(0, spaceIdx).trim() : rest;
+      const taskText = spaceIdx > 0 ? rest.slice(spaceIdx + 1).trim() : '';
+      const matched = skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
+      if (!matched) {
+        pushToast('error', `Unknown skill "${skillName}"`);
+        return;
+      }
+      setComposerDraft('');
+      if (!taskText) {
+        pushToast('info', `Loaded @skill:${matched.name} — describe your task to run it.`);
+        setComposerDraft(`@skill:${matched.name} `);
+        return;
+      }
+      await sendChatMessage(`@skill:${matched.name} ${taskText}`);
+      return;
+    }
+
+    const toSend = trimmed;
+    const filesToSend = [...attachments];
+    setComposerDraft('');
+    setAttachments([]);
+    setDismissedPopup(false);
+    await sendChatMessage(toSend, filesToSend.length > 0 ? filesToSend : undefined);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (activeSuggestions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSelectedIdx((i) => (i + 1) % activeSuggestions.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSelectedIdx((i) => (i - 1 + activeSuggestions.length) % activeSuggestions.length);
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        const item = activeSuggestions[selectedIdx] || activeSuggestions[0];
+        if (item) void applySuggestion(item);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setDismissedPopup(true);
+        return;
+      }
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleSend();
+    }
+  };
+
+  const iconForKind = (kind: SuggestionItem['kind']) => {
+    switch (kind) {
+      case 'cli':
+        return <Terminal className="h-3.5 w-3.5 text-emerald-500" />;
+      case 'skill':
+        return <Sparkles className="h-3.5 w-3.5 text-violet-500" />;
+      case 'service':
+        return <Cpu className="h-3.5 w-3.5 text-amber-500" />;
+      case 'kb':
+      case 'memory':
+        return <BookOpen className="h-3.5 w-3.5 text-indigo-500" />;
+      default:
+        return <FileText className="h-3.5 w-3.5 text-slate-400" />;
+    }
+  };
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        if (e.dataTransfer.files?.length) {
+          void handleUploadFiles(e.dataTransfer.files);
+        }
+      }}
+      className="relative border-t bg-white/80 px-4 py-3 backdrop-blur dark:bg-[#0c0f16]/90 md:px-8"
+    >
+      {dragOver && (
+        <div className="absolute inset-2 z-30 flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-indigo-500 bg-indigo-500/10 text-xs font-medium text-indigo-600 dark:text-indigo-300">
+          <UploadCloud className="h-5 w-5" />
+          Drop files here to attach to session
+        </div>
+      )}
+
+      <div className="relative mx-auto max-w-4xl">
+        {/* Autocomplete Popup */}
+        {activeSuggestions.length > 0 && (
+          <div className="absolute bottom-full left-0 right-0 mb-2 z-30 max-h-64 overflow-y-auto rounded-xl border bg-white p-1.5 shadow-xl dark:bg-[#131823]">
+            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              {composerDraft.startsWith('/') ? 'Slash Commands' : 'References (@file / @cli / @skill / @service / @kb / @memory)'}
+            </div>
+            {activeSuggestions.map((item, idx) => (
+              <button
+                key={item.id}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  void applySuggestion(item);
+                }}
+                className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                  idx === selectedIdx
+                    ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-200'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {iconForKind(item.kind)}
+                  <span className="font-mono font-semibold shrink-0">{item.label}</span>
+                  <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">{item.description}</span>
+                </div>
+                <span className="text-[10px] text-slate-400 shrink-0">Tab</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Attachment Chips */}
+        {attachments.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {attachments.map((att) => (
+              <span
+                key={att.id}
+                className="inline-flex items-center gap-1.5 rounded-lg border bg-slate-100 px-2.5 py-1 text-xs dark:bg-slate-800"
+              >
+                <Paperclip className="h-3 w-3 text-indigo-500" />
+                <span className="max-w-[180px] truncate font-mono text-[11px]">{att.filename}</span>
+                <button
+                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                  className="text-slate-400 hover:text-rose-500"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Input Box */}
+        <div className="flex items-end gap-2 rounded-2xl border bg-slate-50 p-2 focus-within:border-indigo-500 dark:bg-[#131720]">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                void handleUploadFiles(e.target.files);
+                e.target.value = '';
+              }
+            }}
+          />
+          <button
+            type="button"
+            disabled={uploading}
+            onClick={() => fileInputRef.current?.click()}
+            title="Attach file (or drag & drop)"
+            className="rounded-xl p-2 text-slate-500 hover:bg-slate-200 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100 disabled:opacity-50"
+          >
+            <Paperclip className="h-4 w-4" />
+          </button>
+
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={composerDraft}
+            onChange={(e) => {
+              setComposerDraft(e.target.value);
+              setDismissedPopup(false);
+              setSelectedIdx(0);
+              e.target.style.height = 'auto';
+              e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder="Message Moonlight... (/ for commands, @ for files, CLIs, skills, KB, memory)"
+            className="max-h-44 flex-1 resize-none bg-transparent py-1.5 text-sm leading-relaxed outline-none placeholder:text-slate-400"
+          />
+
+          {isGenerating ? (
+            <button
+              type="button"
+              onClick={() => void cancelActiveTurn()}
+              title="Stop generation"
+              className="flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-medium text-white hover:bg-rose-500 transition-colors"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+              Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!composerDraft.trim() && attachments.length === 0}
+              onClick={() => void handleSend()}
+              className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40 transition-colors"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Send
+            </button>
+          )}
+        </div>
+
+        <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-slate-400">
+          <span>Enter to send • Shift+Enter for newline • Drag & drop attachments</span>
+          <span className="font-mono">/mode • /compact • /learn • /daily • @codex • @kb</span>
+        </div>
+      </div>
+    </div>
+  );
+};

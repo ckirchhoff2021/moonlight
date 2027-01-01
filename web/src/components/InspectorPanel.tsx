@@ -1,0 +1,334 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  Brain,
+  FileDiff,
+  FolderGit2,
+  ListTodo,
+  Package,
+  RefreshCw,
+  Square,
+  X,
+} from 'lucide-react';
+import { api } from '../lib/api';
+import { useApp } from '../lib/store';
+import type { KBCitation, MemoryDTO } from '../lib/types';
+import { ArtifactPreview } from './ArtifactPreview';
+import { DiffViewer } from './DiffViewer';
+
+export const InspectorPanel: React.FC = () => {
+  const {
+    inspectorOpen,
+    setInspectorOpen,
+    inspectorTab,
+    setInspectorTab,
+    artifacts,
+    sessionFiles,
+    refreshSessionFiles,
+    tasks,
+    refreshTasks,
+    activeSession,
+    messages,
+    streamTurn,
+    cwd,
+    setPage,
+    pushToast,
+  } = useApp();
+
+  const [contextMemories, setContextMemories] = useState<MemoryDTO[]>([]);
+  const [loadingMemories, setLoadingMemories] = useState(false);
+
+  const loadMemories = async () => {
+    setLoadingMemories(true);
+    try {
+      const list = await api.listMemories({ cwd: activeSession?.cwd || cwd });
+      setContextMemories(list.slice(0, 12));
+    } catch {
+      // ignore offline
+    } finally {
+      setLoadingMemories(false);
+    }
+  };
+
+  useEffect(() => {
+    if (inspectorOpen && inspectorTab === 'context') {
+      void loadMemories();
+    }
+  }, [inspectorOpen, inspectorTab, activeSession?.cwd, cwd]);
+
+  const citations = useMemo(() => {
+    const out: KBCitation[] = [];
+    for (const m of messages) {
+      for (const tc of m.tool_calls || []) {
+        if (tc.citations) out.push(...tc.citations);
+      }
+    }
+    if (streamTurn?.citations) out.push(...streamTurn.citations);
+    return out;
+  }, [messages, streamTurn?.citations]);
+
+  if (!inspectorOpen) return null;
+
+  const tabs: Array<{ id: typeof inspectorTab; label: string; count?: number; icon: React.FC<{ className?: string }> }> = [
+    { id: 'artifacts', label: 'Artifacts', count: artifacts.length, icon: Package },
+    { id: 'files', label: 'Files', count: sessionFiles?.files.length || 0, icon: FileDiff },
+    {
+      id: 'tasks',
+      label: 'Tasks',
+      count: tasks.filter((t) => t.status === 'running' || t.status === 'queued').length,
+      icon: ListTodo,
+    },
+    { id: 'context', label: 'Context', icon: Brain },
+  ];
+
+  const handleCancelTask = async (id: string) => {
+    try {
+      await api.cancelTask(id);
+      await refreshTasks();
+      pushToast('info', 'Task cancellation requested');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : 'Cancel failed');
+    }
+  };
+
+  return (
+    <aside className="flex h-full w-80 xl:w-96 shrink-0 flex-col border-l bg-white dark:bg-[#0c0f16]">
+      <div className="flex items-center justify-between border-b px-3 py-2.5">
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          Inspector
+        </span>
+        <button
+          onClick={() => setInspectorOpen(false)}
+          title="Collapse inspector"
+          className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Tabs */}
+      <div className="grid grid-cols-4 border-b px-1.5 py-1.5 gap-1">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = inspectorTab === t.id;
+          return (
+            <button
+              key={t.id}
+              onClick={() => setInspectorTab(t.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition-colors ${
+                active
+                  ? 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                  : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/60'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>
+                {t.label}
+                {t.count !== undefined && t.count > 0 ? ` (${t.count})` : ''}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Body */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+        {inspectorTab === 'artifacts' && (
+          <>
+            {artifacts.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                Generated images, audio, video, and reports will appear here.
+              </div>
+            ) : (
+              artifacts.map((art) => <ArtifactPreview key={art.id} artifact={art} compact />)
+            )}
+          </>
+        )}
+
+        {inspectorTab === 'files' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <FolderGit2 className="h-3.5 w-3.5 text-indigo-500" />
+                <span>{sessionFiles?.is_git_repo ? 'Git workspace diff' : 'Workspace files'}</span>
+              </div>
+              <button
+                onClick={() => void refreshSessionFiles()}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                title="Refresh"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {!sessionFiles || sessionFiles.files.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">No modified files detected in workspace.</div>
+            ) : (
+              sessionFiles.files.map((f) => (
+                <div key={f.path} className="space-y-1.5">
+                  <div className="flex items-center justify-between rounded-lg border bg-slate-50 px-2.5 py-1.5 text-xs dark:bg-slate-900/60">
+                    <span className="truncate font-mono text-[11px]" title={f.path}>
+                      {f.path}
+                    </span>
+                    <span
+                      className={`ml-2 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        f.status === 'A'
+                          ? 'bg-emerald-500/15 text-emerald-600'
+                          : f.status === 'D'
+                            ? 'bg-rose-500/15 text-rose-600'
+                            : 'bg-amber-500/15 text-amber-600'
+                      }`}
+                    >
+                      {f.status}
+                    </span>
+                  </div>
+                  {f.diff && <DiffViewer diff={f.diff} title={f.path} defaultCollapsed />}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {inspectorTab === 'tasks' && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-slate-500">Background & CLI Tasks</span>
+              <button
+                onClick={() => setPage('tasks')}
+                className="text-[11px] font-medium text-indigo-500 hover:underline"
+              >
+                Open Queue →
+              </button>
+            </div>
+            {tasks.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">No tasks recorded yet.</div>
+            ) : (
+              tasks.slice(0, 15).map((t) => (
+                <div key={t.id} className="rounded-xl border bg-slate-50 p-2.5 text-xs dark:bg-slate-900/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{t.cli_name}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                          t.status === 'running' || t.status === 'queued'
+                            ? 'bg-indigo-500/15 text-indigo-500'
+                            : t.status === 'succeeded'
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-rose-500/15 text-rose-500'
+                        }`}
+                      >
+                        {t.status}
+                      </span>
+                      {(t.status === 'running' || t.status === 'queued') && (
+                        <button
+                          onClick={() => void handleCancelTask(t.id)}
+                          title="Cancel task"
+                          className="rounded p-1 text-rose-500 hover:bg-rose-500/10"
+                        >
+                          <Square className="h-3 w-3 fill-current" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="mt-1 truncate font-mono text-[10px] text-slate-500">
+                    {t.command.join(' ')}
+                  </div>
+                  {t.summary && <div className="mt-1 line-clamp-2 text-[11px] text-slate-600 dark:text-slate-300">{t.summary}</div>}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {inspectorTab === 'context' && (
+          <div className="space-y-4">
+            <div className="rounded-xl border bg-slate-50 p-3 text-xs dark:bg-slate-900/60 space-y-1.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Session Runtime</div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Engine</span>
+                <span className="font-mono font-medium">{activeSession?.engine || 'deepagents'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Mode</span>
+                <span className="font-mono font-medium">{activeSession?.mode || 'accept-edits'}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500 shrink-0">CWD</span>
+                <span className="truncate font-mono text-[11px]" title={activeSession?.cwd || cwd}>
+                  {activeSession?.cwd || cwd}
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                <BookOpen className="h-3.5 w-3.5 text-indigo-500" />
+                KB Citations ({citations.length})
+              </div>
+              {citations.length === 0 ? (
+                <div className="rounded-xl border p-3 text-[11px] text-slate-400">
+                  No Obsidian citations referenced in this session yet.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {citations.map((c, idx) => (
+                    <div key={idx} className="rounded-lg border p-2 text-xs">
+                      <div className="font-medium text-indigo-600 dark:text-indigo-300">
+                        {c.title || c.path.split('/').pop()}
+                      </div>
+                      <div className="truncate font-mono text-[10px] text-slate-400">
+                        {c.path}
+                        {c.heading ? ` § ${c.heading}` : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                  <Brain className="h-3.5 w-3.5 text-violet-500" />
+                  Relevant Memories ({contextMemories.length})
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => void loadMemories()}
+                    className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingMemories ? 'animate-spin' : ''}`} />
+                  </button>
+                  <button
+                    onClick={() => setPage('knowledge')}
+                    className="text-[11px] text-indigo-500 hover:underline"
+                  >
+                    Manage →
+                  </button>
+                </div>
+              </div>
+              {contextMemories.length === 0 ? (
+                <div className="rounded-xl border p-3 text-[11px] text-slate-400">No scoped memories yet.</div>
+              ) : (
+                <div className="space-y-1.5">
+                  {contextMemories.map((m) => (
+                    <div key={m.id} className="rounded-lg border p-2 text-xs">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-medium truncate">{m.title}</span>
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] dark:bg-slate-800">
+                          {m.layer}
+                        </span>
+                      </div>
+                      <div className="mt-1 line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        {m.content}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+};

@@ -1,0 +1,565 @@
+import React, { useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {
+  AlertTriangle,
+  BookOpen,
+  Bot,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Copy,
+  Loader2,
+  ShieldAlert,
+  Sparkles,
+  Terminal,
+  ThumbsDown,
+  ThumbsUp,
+  User,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
+import { useApp } from '../lib/store';
+import type { ApprovalItem, ArtifactDTO, KBCitation, MessageDTO, ToolCallRecord } from '../lib/types';
+import { ArtifactPreview, MermaidBlock } from './ArtifactPreview';
+import { DiffViewer } from './DiffViewer';
+
+const CodeBlock: React.FC<{ className?: string; children: React.ReactNode }> = ({ className, children }) => {
+  const [copied, setCopied] = useState(false);
+  const raw = String(children).replace(/\n$/, '');
+  const match = /language-([^\s]+)/.exec(className || '');
+  const lang = match?.[1]?.toLowerCase() || '';
+
+  if (!className && !raw.includes('\n')) {
+    return (
+      <code className="rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[12px] text-indigo-700 dark:bg-slate-800 dark:text-indigo-300">
+        {children}
+      </code>
+    );
+  }
+
+  if (lang === 'mermaid') {
+    return <MermaidBlock code={raw} />;
+  }
+
+  const handleCopy = async () => {
+    await navigator.clipboard.writeText(raw);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <div className="my-2 overflow-hidden rounded-xl border bg-slate-950 text-slate-100">
+      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-3 py-1 text-[11px] text-slate-400">
+        <span className="font-mono">{lang || 'text'}</span>
+        <button
+          onClick={() => void handleCopy()}
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-800 hover:text-slate-200"
+        >
+          {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+          <span>{copied ? 'Copied' : 'Copy'}</span>
+        </button>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-xs leading-5">
+        <code>{raw}</code>
+      </pre>
+    </div>
+  );
+};
+
+const MarkdownContent: React.FC<{ content: string }> = ({ content }) => (
+  <div className="prose prose-sm max-w-none dark:prose-invert prose-p:leading-relaxed prose-pre:bg-transparent prose-pre:p-0">
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      components={{
+        code({ className, children }) {
+          return <CodeBlock className={className}>{children}</CodeBlock>;
+        },
+      }}
+    >
+      {content}
+    </ReactMarkdown>
+  </div>
+);
+
+const ThinkingFoldout: React.FC<{ thinking: string; defaultOpen?: boolean }> = ({
+  thinking,
+  defaultOpen = false,
+}) => {
+  const [open, setOpen] = useState(defaultOpen);
+  if (!thinking.trim()) return null;
+
+  return (
+    <div className="mb-2.5 overflow-hidden rounded-xl border bg-slate-50/70 dark:bg-slate-900/40">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-slate-500 hover:bg-slate-100/70 dark:text-slate-400 dark:hover:bg-slate-800/50"
+      >
+        <span className="flex items-center gap-1.5 font-medium">
+          {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          <Sparkles className="h-3.5 w-3.5 text-violet-500" />
+          Thinking Process
+        </span>
+        <span className="font-mono text-[10px] text-slate-400">{thinking.length} chars</span>
+      </button>
+      {open && (
+        <div className="border-t px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-slate-600 dark:text-slate-300 max-h-64 overflow-y-auto">
+          {thinking}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ToolTimelineCard: React.FC<{ tool: ToolCallRecord }> = ({ tool }) => {
+  const [expanded, setExpanded] = useState(Boolean(tool.diff || tool.error || tool.status === 'running'));
+  const status = tool.status || 'completed';
+
+  const badge =
+    status === 'running'
+      ? { cls: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300', icon: Loader2, spin: true, label: 'Running' }
+      : status === 'completed'
+        ? { cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300', icon: CheckCircle2, spin: false, label: 'Done' }
+        : status === 'rejected' || status === 'failed'
+          ? { cls: 'bg-rose-500/15 text-rose-600 dark:text-rose-300', icon: XCircle, spin: false, label: status === 'rejected' ? 'Denied' : 'Failed' }
+          : { cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-300', icon: Clock, spin: false, label: status };
+
+  const StatusIcon = badge.icon;
+
+  return (
+    <div className="rounded-xl border bg-white/80 dark:bg-[#111520] overflow-hidden">
+      <div
+        onClick={() => setExpanded((v) => !v)}
+        className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 hover:bg-slate-50 dark:hover:bg-slate-900/60"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          {expanded ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          )}
+          <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+            {tool.tool_name}
+          </span>
+          {tool.args && Object.keys(tool.args).length > 0 && (
+            <span className="truncate font-mono text-[11px] text-slate-400">
+              {JSON.stringify(tool.args).slice(0, 80)}
+            </span>
+          )}
+        </div>
+        <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium shrink-0 ${badge.cls}`}>
+          <StatusIcon className={`h-3 w-3 ${badge.spin ? 'animate-spin' : ''}`} />
+          {badge.label}
+        </span>
+      </div>
+
+      {expanded && (
+        <div className="border-t p-2.5 space-y-2 bg-slate-50/50 dark:bg-slate-950/30">
+          {tool.args && Object.keys(tool.args).length > 0 && (
+            <div>
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Arguments</div>
+              <pre className="max-h-36 overflow-auto rounded-lg border bg-white p-2 font-mono text-[11px] text-slate-700 dark:bg-[#0b0e14] dark:text-slate-300">
+                {JSON.stringify(tool.args, null, 2)}
+              </pre>
+            </div>
+          )}
+
+          {tool.diff && <DiffViewer diff={tool.diff} title={`${tool.tool_name} changes`} />}
+
+          {tool.output && (
+            <div>
+              <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                <Terminal className="h-3 w-3" /> Output
+              </div>
+              <pre className="max-h-56 overflow-auto rounded-lg border bg-slate-950 p-2.5 font-mono text-[11px] text-slate-200 whitespace-pre-wrap">
+                {tool.output}
+              </pre>
+            </div>
+          )}
+
+          {tool.error && (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 font-mono text-[11px] text-rose-600 dark:text-rose-300">
+              {tool.error}
+            </div>
+          )}
+
+          {tool.citations && tool.citations.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {tool.citations.map((c, idx) => (
+                <CitationBadge key={idx} citation={c} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const CitationBadge: React.FC<{ citation: KBCitation }> = ({ citation }) => (
+  <span
+    title={citation.snippet || citation.path}
+    className="inline-flex items-center gap-1 rounded-md border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] text-indigo-700 dark:text-indigo-300"
+  >
+    <BookOpen className="h-3 w-3" />
+    <span>{citation.title || citation.path.split('/').pop()}</span>
+    {citation.heading && <span className="opacity-75">§ {citation.heading}</span>}
+    {citation.start_line !== undefined && (
+      <span className="font-mono text-[10px] opacity-70">
+        :{citation.start_line}
+        {citation.end_line ? `-${citation.end_line}` : ''}
+      </span>
+    )}
+  </span>
+);
+
+const ApprovalCard: React.FC<{ approval: ApprovalItem }> = ({ approval }) => {
+  const { respondToApproval } = useApp();
+  const [denyMode, setDenyMode] = useState(false);
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const resolved = approval.status !== 'pending';
+  const aid = approval.approval_id || approval.id;
+
+  const submit = async (decision: 'allow_once' | 'allow_session' | 'deny') => {
+    setSubmitting(true);
+    try {
+      await respondToApproval(aid, decision, decision === 'deny' ? reason || 'Denied by user' : undefined);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3.5 shadow-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <ShieldAlert className="h-4 w-4 text-amber-500 shrink-0" />
+          <div>
+            <div className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+              Approval Required — <span className="font-mono">{approval.tool_name}</span>
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              Category: <span className="font-mono">{approval.action_category}</span>
+            </div>
+          </div>
+        </div>
+        {resolved && (
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase ${
+              approval.status === 'deny'
+                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+            }`}
+          >
+            {approval.status.replace('_', ' ')}
+          </span>
+        )}
+      </div>
+
+      <pre className="mt-2.5 max-h-40 overflow-auto rounded-lg border bg-slate-950 p-2.5 font-mono text-[11px] text-amber-100 whitespace-pre-wrap">
+        {approval.command_preview}
+      </pre>
+
+      {!resolved && (
+        <div className="mt-3 space-y-2">
+          {denyMode && (
+            <input
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Optional reason to send back to agent..."
+              className="w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs outline-none focus:border-rose-500 dark:bg-slate-900"
+            />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              disabled={submitting}
+              onClick={() => void submit('allow_once')}
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              Allow Once
+            </button>
+            <button
+              disabled={submitting}
+              onClick={() => void submit('allow_session')}
+              className="rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-500/20 dark:text-indigo-300 disabled:opacity-50"
+            >
+              Allow Session
+            </button>
+            {denyMode ? (
+              <>
+                <button
+                  disabled={submitting}
+                  onClick={() => void submit('deny')}
+                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  Confirm Deny
+                </button>
+                <button
+                  onClick={() => setDenyMode(false)}
+                  className="rounded-lg px-2 py-1.5 text-xs text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                disabled={submitting}
+                onClick={() => setDenyMode(true)}
+                className="rounded-lg border border-rose-500/30 px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-500/10 dark:text-rose-400 disabled:opacity-50"
+              >
+                Deny
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const ChatStream: React.FC = () => {
+  const {
+    messages,
+    artifacts,
+    pendingApprovals,
+    streamTurn,
+    sendFeedback,
+    injectToChat,
+  } = useApp();
+
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, streamTurn?.text, streamTurn?.thinking, streamTurn?.tools.length, pendingApprovals.length]);
+
+  const artifactsByTurn = new Map<string, ArtifactDTO[]>();
+  for (const art of artifacts) {
+    const tid = String(art.metadata?.turn_id || '');
+    if (tid) {
+      artifactsByTurn.set(tid, [...(artifactsByTurn.get(tid) || []), art]);
+    }
+  }
+
+  const visibleMessages = messages.filter((m) => m.role !== 'tool');
+
+  if (visibleMessages.length === 0 && !streamTurn && pendingApprovals.length === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
+        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg">
+          <Bot className="h-7 w-7" />
+        </div>
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Moonlight Local AI Workbench</h2>
+        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          Unified runtime for coding, Apple Silicon local MLX models, external CLI orchestration, Obsidian knowledge
+          retrieval, and guarded self-evolution.
+        </p>
+        <div className="mt-6 grid max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2 text-left">
+          {[
+            {
+              title: 'Inspect workspace',
+              prompt: 'Summarize the architecture of this workspace and check git status.',
+            },
+            {
+              title: 'Search Obsidian KB',
+              prompt: '@kb Search my research notes on RLVR / GRPO and summarize key insights.',
+            },
+            {
+              title: 'Dispatch external CLI',
+              prompt: '@codex Review recent changes in the repository and suggest tests.',
+            },
+            {
+              title: 'Local offline generation',
+              prompt: '@service:mflux-image Generate a clean architectural diagram illustration.',
+            },
+          ].map((item) => (
+            <button
+              key={item.title}
+              onClick={() => injectToChat(item.prompt)}
+              className="rounded-xl border bg-white p-3 hover:border-indigo-500/50 hover:bg-indigo-500/5 dark:bg-[#111520] transition-colors"
+            >
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">{item.title}</div>
+              <div className="mt-1 line-clamp-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {item.prompt}
+              </div>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  const renderMessage = (msg: MessageDTO) => {
+    const isUser = msg.role === 'user';
+    const isSystem = msg.role === 'system';
+    const turnArtifacts = artifactsByTurn.get(msg.turn_id) || [];
+
+    if (isSystem) {
+      return (
+        <div key={msg.id} className="mx-auto max-w-3xl rounded-xl border bg-slate-100/70 px-3.5 py-2 text-xs text-slate-600 dark:bg-slate-900/50 dark:text-slate-300">
+          <span className="font-mono text-[10px] uppercase tracking-wider text-slate-400 mr-2">System</span>
+          {msg.content}
+        </div>
+      );
+    }
+
+    if (isUser) {
+      return (
+        <div key={msg.id} className="flex justify-end">
+          <div className="flex max-w-3xl items-start gap-2.5">
+            <div className="rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-sm text-white shadow-sm">
+              <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+            </div>
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+              <User className="h-4 w-4" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div key={msg.id} className="flex items-start gap-3">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
+          <Bot className="h-4 w-4" />
+        </div>
+        <div className="min-w-0 flex-1 space-y-2.5">
+          {msg.thinking && <ThinkingFoldout thinking={msg.thinking} />}
+
+          {msg.tool_calls && msg.tool_calls.length > 0 && (
+            <div className="space-y-2">
+              {msg.tool_calls.map((tc, i) => (
+                <ToolTimelineCard key={tc.tool_call_id || tc.id || `${msg.id}_tc_${i}`} tool={tc} />
+              ))}
+            </div>
+          )}
+
+          {msg.content && (
+            <div className="rounded-2xl rounded-tl-sm border bg-white px-4 py-3 shadow-sm dark:bg-[#121622]">
+              <MarkdownContent content={msg.content} />
+            </div>
+          )}
+
+          {turnArtifacts.length > 0 && (
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              {turnArtifacts.map((art) => (
+                <ArtifactPreview key={art.id} artifact={art} />
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5 px-1">
+            <button
+              onClick={() => void sendFeedback(msg.id, msg.feedback === 1 ? 0 : 1)}
+              title="Helpful (L2 trace positive label)"
+              className={`rounded-md p-1 transition-colors ${
+                msg.feedback === 1
+                  ? 'bg-emerald-500/15 text-emerald-500'
+                  : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <ThumbsUp className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => void sendFeedback(msg.id, msg.feedback === -1 ? 0 : -1)}
+              title="Needs improvement (L2 trace negative label)"
+              className={`rounded-md p-1 transition-colors ${
+                msg.feedback === -1
+                  ? 'bg-rose-500/15 text-rose-500'
+                  : 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <ThumbsDown className="h-3.5 w-3.5" />
+            </button>
+            <span className="ml-1 font-mono text-[10px] text-slate-400">
+              {new Date(msg.created_at).toLocaleTimeString()}
+            </span>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // Deduplicate approvals across streamTurn and pendingApprovals
+  const activeApprovalsMap = new Map<string, ApprovalItem>();
+  for (const a of streamTurn?.approvals || []) activeApprovalsMap.set(a.approval_id || a.id, a);
+  for (const a of pendingApprovals) activeApprovalsMap.set(a.approval_id || a.id, a);
+  const combinedApprovals = Array.from(activeApprovalsMap.values());
+
+  return (
+    <div className="flex-1 overflow-y-auto px-4 py-5 md:px-8">
+      <div className="mx-auto max-w-4xl space-y-6">
+        {visibleMessages.map(renderMessage)}
+
+        {streamTurn && (
+          <div className="flex items-start gap-3">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
+              <Bot className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-2.5">
+              {streamTurn.thinking && <ThinkingFoldout thinking={streamTurn.thinking} defaultOpen />}
+
+              {streamTurn.tools.length > 0 && (
+                <div className="space-y-2">
+                  {streamTurn.tools.map((tc, i) => (
+                    <ToolTimelineCard key={tc.tool_call_id || `${streamTurn.turnId}_${i}`} tool={tc} />
+                  ))}
+                </div>
+              )}
+
+              {combinedApprovals.map((app) => (
+                <ApprovalCard key={app.approval_id || app.id} approval={app} />
+              ))}
+
+              {(streamTurn.text || streamTurn.status === 'running') && (
+                <div className="rounded-2xl rounded-tl-sm border bg-white px-4 py-3 shadow-sm dark:bg-[#121622]">
+                  {streamTurn.text ? (
+                    <MarkdownContent content={streamTurn.text} />
+                  ) : (
+                    <div className="flex items-center gap-2 text-xs text-slate-400">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+                      <span>Thinking & executing...</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {streamTurn.artifacts.length > 0 && (
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                  {streamTurn.artifacts.map((art) => (
+                    <ArtifactPreview key={art.id} artifact={art} />
+                  ))}
+                </div>
+              )}
+
+              {streamTurn.citations.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {streamTurn.citations.map((c, idx) => (
+                    <CitationBadge key={idx} citation={c} />
+                  ))}
+                </div>
+              )}
+
+              {streamTurn.error && (
+                <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-300">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>{streamTurn.error}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!streamTurn &&
+          pendingApprovals.map((app) => <ApprovalCard key={app.approval_id || app.id} approval={app} />)}
+
+        <div ref={bottomRef} />
+      </div>
+    </div>
+  );
+};
