@@ -26,6 +26,7 @@ import { useApp } from '../lib/store';
 import { THEMES, getThemeMeta } from '../lib/themes';
 import type { NavPage, SessionDTO } from '../lib/types';
 import { FolderPickerModal } from './FolderPickerModal';
+import { NewSessionModal } from './NewSessionModal';
 
 const NAV_ITEMS: Array<{ id: NavPage; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'chat', label: 'Chat', icon: MessageSquare },
@@ -45,12 +46,12 @@ export const Sidebar: React.FC = () => {
     cwd,
     recentWorkspaces,
     setWorkspacePickerOpen,
+    setNewSessionModalOpen,
     selectWorkspace,
     openNativeFolderPicker,
     sessions,
     activeSessionId,
     selectSession,
-    createNewSession,
     deleteSessionById,
     refreshSessions,
     systemMemory,
@@ -375,6 +376,7 @@ export const Sidebar: React.FC = () => {
         )}
       </div>
       <FolderPickerModal />
+      <NewSessionModal />
 
       {/* Global Navigation */}
       <nav className="px-2 py-2 space-y-0.5 border-b">
@@ -422,8 +424,10 @@ export const Sidebar: React.FC = () => {
               Archived
             </button>
             <button
-              onClick={() => void createNewSession()}
-              className="flex items-center gap-1 rounded-md bg-indigo-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-indigo-500 transition-colors"
+              onClick={() => setNewSessionModalOpen(true)}
+              title="Start a new session and choose its project directory (Cmd+N)"
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold text-white shadow-sm hover:opacity-95 transition-opacity"
+              style={{ background: 'var(--ml-user-bubble)' }}
             >
               <Plus className="h-3 w-3" />
               New

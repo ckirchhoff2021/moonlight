@@ -74,8 +74,8 @@ export const InspectorPanel: React.FC = () => {
     count?: number;
     icon: React.FC<{ className?: string }>;
   }> = [
-    { id: 'artifacts', label: 'Artifacts', hint: 'Generated images, audio, video, and reports', count: artifacts.length, icon: Package },
     { id: 'files', label: 'Files', hint: 'Browse workspace files, preview code, and view Git diffs', count: sessionFiles?.files.length || 0, icon: FileDiff },
+    { id: 'artifacts', label: 'Artifacts', hint: 'Generated images, audio, video, and reports', count: artifacts.length, icon: Package },
     {
       id: 'tasks',
       label: 'Tasks',

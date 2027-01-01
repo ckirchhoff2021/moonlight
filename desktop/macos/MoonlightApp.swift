@@ -176,11 +176,16 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
             keyEquivalent: "q"
         )
 
-        // 1b. File Menu (Open Workspace Folder via Cmd+O)
+        // 1b. File Menu (New Session Cmd+N, Open Workspace Folder Cmd+O)
         let fileMenuItem = NSMenuItem()
         mainMenu.addItem(fileMenuItem)
         let fileMenu = NSMenu(title: "File")
         fileMenuItem.submenu = fileMenu
+        fileMenu.addItem(
+            withTitle: "New Session...",
+            action: #selector(newSessionAction),
+            keyEquivalent: "n"
+        )
         fileMenu.addItem(
             withTitle: "Open Workspace Folder...",
             action: #selector(openWorkspaceFolderAction),
@@ -270,12 +275,22 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         try? proc.run()
     }
 
+    private func loadDaemonFresh() {
+        var req = URLRequest(
+            url: self.daemonURL,
+            cachePolicy: .reloadIgnoringLocalAndRemoteCacheData,
+            timeoutInterval: 15
+        )
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        self.webView.load(req)
+    }
+
     private func bootstrapDaemonAndLoad() {
         checkDaemonHealth { [weak self] healthy in
             guard let self = self else { return }
             if healthy {
                 DispatchQueue.main.async {
-                    self.webView.load(URLRequest(url: self.daemonURL))
+                    self.loadDaemonFresh()
                 }
                 return
             }
@@ -303,7 +318,7 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
             self.checkDaemonHealth { healthy in
                 if healthy {
                     DispatchQueue.main.async {
-                        self.webView.load(URLRequest(url: self.daemonURL))
+                        self.loadDaemonFresh()
                     }
                 } else {
                     self.pollUntilReady(attemptsRemaining: attemptsRemaining - 1)
@@ -361,7 +376,7 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         if webView.url?.host == nil {
             bootstrapDaemonAndLoad()
         } else {
-            webView.reload()
+            webView.reloadFromOrigin()
         }
     }
 
@@ -384,6 +399,13 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         let logsURL = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".moonlight/logs")
         NSWorkspace.shared.open(logsURL)
+    }
+
+    @objc private func newSessionAction() {
+        let js = "window.dispatchEvent(new CustomEvent('moonlight:new-session-modal'));"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView.evaluateJavaScript(js, completionHandler: nil)
+        }
     }
 
     @objc private func openWorkspaceFolderAction() {

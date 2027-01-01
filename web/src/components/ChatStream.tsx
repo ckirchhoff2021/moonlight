@@ -13,6 +13,8 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FolderOpen,
+  FolderPlus,
   Image as ImageIcon,
   Loader2,
   Maximize2,
@@ -490,6 +492,10 @@ export const ChatStream: React.FC = () => {
     streamTurn,
     sendFeedback,
     injectToChat,
+    activeSession,
+    cwd,
+    openNativeFolderPicker,
+    setWorkspacePickerOpen,
   } = useApp();
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -514,11 +520,40 @@ export const ChatStream: React.FC = () => {
         <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg">
           <Bot className="h-7 w-7" />
         </div>
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Moonlight Local AI Workbench</h2>
-        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+        <h2 className="text-lg font-semibold">Moonlight Local AI Workbench</h2>
+        <p className="mt-1.5 max-w-md text-xs leading-relaxed opacity-65">
           Unified runtime for coding, Apple Silicon local MLX models, external CLI orchestration, Obsidian knowledge
           retrieval, and guarded self-evolution.
         </p>
+
+        {/* Active Session Project Directory Banner */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2 rounded-2xl border px-3.5 py-2 ml-card">
+          <div className="flex items-center gap-2 text-xs min-w-0 max-w-sm">
+            <FolderOpen className="h-4 w-4 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
+            <span className="text-[11px] opacity-60 shrink-0">Project:</span>
+            <span className="truncate font-mono text-[11px] font-medium" title={activeSession?.cwd || cwd}>
+              {activeSession?.cwd || cwd}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void openNativeFolderPicker()}
+              className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-95"
+              style={{ background: 'var(--ml-user-bubble)' }}
+            >
+              <FolderPlus className="h-3 w-3" />
+              <span>Choose Folder...</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspacePickerOpen(true)}
+              className="rounded-lg border px-2 py-1 text-[11px] font-medium ml-subtle hover:opacity-95"
+            >
+              Browse
+            </button>
+          </div>
+        </div>
         <div className="mt-6 grid max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2 text-left">
           {[
             {

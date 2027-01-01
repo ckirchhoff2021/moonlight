@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Cpu,
+  FolderOpen,
   Loader2,
   Minimize2,
   PanelRightClose,
@@ -56,8 +57,11 @@ export const ChatPage: React.FC = () => {
     services,
     routing,
     wsConnected,
+    cwd,
     inspectorOpen,
     setInspectorOpen,
+    setInspectorTab,
+    setWorkspacePickerOpen,
     updateActiveSession,
     compactActiveSession,
     refreshServicesAndMemory,
@@ -225,9 +229,31 @@ export const ChatPage: React.FC = () => {
       {/* Top Bar */}
       <header className="ml-header flex min-h-[3rem] flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5">
         <div className="flex items-center gap-2 min-w-0">
-          <h1 className="truncate text-sm font-semibold tracking-tight max-w-[180px] sm:max-w-xs">
+          <h1 className="truncate text-sm font-semibold tracking-tight max-w-[160px] sm:max-w-[220px]">
             {activeSession?.title || 'New Chat'}
           </h1>
+          <button
+            type="button"
+            onClick={() => setWorkspacePickerOpen(true)}
+            title={`Session Project Directory: ${activeSession?.cwd || cwd} (click to change)`}
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-mono ml-subtle hover:opacity-95 transition-opacity max-w-[200px]"
+          >
+            <FolderOpen className="h-3 w-3 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
+            <span className="truncate">
+              {(activeSession?.cwd || cwd).split('/').filter(Boolean).pop() || (activeSession?.cwd || cwd)}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setInspectorTab('files');
+              setInspectorOpen(true);
+            }}
+            title="Preview project files in Inspector"
+            className="hidden md:inline-flex items-center rounded-lg px-1.5 py-0.5 text-[10px] font-medium opacity-65 hover:opacity-100 ml-subtle transition-opacity"
+          >
+            Files
+          </button>
           <span
             title={wsConnected ? 'WebSocket connected' : 'WebSocket disconnected'}
             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${

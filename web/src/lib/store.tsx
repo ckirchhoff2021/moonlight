@@ -44,6 +44,8 @@ interface AppContextValue {
   recentWorkspaces: string[];
   workspacePickerOpen: boolean;
   setWorkspacePickerOpen: (v: boolean) => void;
+  newSessionModalOpen: boolean;
+  setNewSessionModalOpen: (v: boolean) => void;
   selectWorkspace: (path: string, opts?: { createNewSession?: boolean }) => Promise<void>;
   openNativeFolderPicker: (opts?: { createNewSession?: boolean }) => Promise<void>;
   sessions: SessionDTO[];
@@ -86,7 +88,12 @@ interface AppContextValue {
   refreshTasks: () => Promise<void>;
   refreshSessionFiles: () => Promise<void>;
   selectSession: (id: string) => Promise<void>;
-  createNewSession: (opts?: { title?: string; cwd?: string }) => Promise<SessionDTO | null>;
+  createNewSession: (opts?: {
+    title?: string;
+    cwd?: string;
+    engine?: EngineKind;
+    mode?: PermissionMode;
+  }) => Promise<SessionDTO | null>;
   deleteSessionById: (id: string) => Promise<void>;
   updateActiveSession: (patch: {
     title?: string;
@@ -135,6 +142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ];
   });
   const [workspacePickerOpen, setWorkspacePickerOpen] = useState(false);
+  const [newSessionModalOpen, setNewSessionModalOpen] = useState(false);
   const [sessions, setSessions] = useState<SessionDTO[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [activeSession, setActiveSession] = useState<SessionDTO | null>(null);
@@ -149,7 +157,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [wsConnected, setWsConnected] = useState(false);
   const [daemonOnline, setDaemonOnline] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<'artifacts' | 'files' | 'tasks' | 'context'>('artifacts');
+  const [inspectorTab, setInspectorTab] = useState<'artifacts' | 'files' | 'tasks' | 'context'>('files');
   const [composerDraft, setComposerDraft] = useState('');
 
   const [systemMemory, setSystemMemory] = useState<SystemMemoryDTO | null>(null);
@@ -284,15 +292,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const createNewSession = useCallback(
-    async (opts?: { title?: string; cwd?: string }) => {
+    async (opts?: { title?: string; cwd?: string; engine?: EngineKind; mode?: PermissionMode }) => {
       try {
+        const targetCwd = opts?.cwd || cwd;
         const created = await api.createSession({
           title: opts?.title || 'New Session',
-          cwd: opts?.cwd || cwd,
-          engine: draftEngine,
-          mode: draftMode,
+          cwd: targetCwd,
+          engine: opts?.engine || draftEngine,
+          mode: opts?.mode || draftMode,
           model_override: draftModelOverride,
         });
+        if (created.cwd) {
+          setCwd(created.cwd);
+          recordRecentWorkspace(created.cwd);
+        }
         await refreshSessions();
         setActiveSessionId(created.id);
         setActiveSession(created);
@@ -301,13 +314,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setPendingApprovals([]);
         setStreamTurn(null);
         setPage('chat');
+        setInspectorOpen(true);
+        setInspectorTab('files');
+        api.getSessionFiles(created.id).then(setSessionFiles).catch(() => {});
         return created;
       } catch (err) {
         pushToast('error', err instanceof Error ? err.message : 'Failed to create session');
         return null;
       }
     },
-    [cwd, draftEngine, draftMode, draftModelOverride, pushToast, refreshSessions],
+    [cwd, draftEngine, draftMode, draftModelOverride, pushToast, recordRecentWorkspace, refreshSessions],
   );
 
   const deleteSessionById = useCallback(
@@ -940,16 +956,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [cwd, selectWorkspace],
   );
 
-  // Listen for Cmd+O "Open Workspace Folder..." events dispatched by Moonlight.app menu bar
+  // Listen for Cmd+O / Cmd+N events dispatched by Moonlight.app menu bar
   useEffect(() => {
-    const handler = (ev: Event) => {
+    const onWorkspace = (ev: Event) => {
       const detail = (ev as CustomEvent<{ path?: string }>).detail;
       if (detail?.path) {
         void selectWorkspace(detail.path);
       }
     };
-    window.addEventListener('moonlight:workspace-selected', handler);
-    return () => window.removeEventListener('moonlight:workspace-selected', handler);
+    const onNewSession = () => {
+      setNewSessionModalOpen(true);
+    };
+    window.addEventListener('moonlight:workspace-selected', onWorkspace);
+    window.addEventListener('moonlight:new-session-modal', onNewSession);
+    return () => {
+      window.removeEventListener('moonlight:workspace-selected', onWorkspace);
+      window.removeEventListener('moonlight:new-session-modal', onNewSession);
+    };
   }, [selectWorkspace]);
 
   return (
@@ -966,6 +989,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recentWorkspaces,
         workspacePickerOpen,
         setWorkspacePickerOpen,
+        newSessionModalOpen,
+        setNewSessionModalOpen,
         selectWorkspace,
         openNativeFolderPicker,
         sessions,

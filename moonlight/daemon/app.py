@@ -138,12 +138,17 @@ def create_app(
             )
 
         index_html = dist_dir / "index.html"
+        no_cache_headers = {
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+        }
 
         @app.get("/", include_in_schema=False)
         async def serve_index() -> FileResponse:
             if not index_html.is_file():
                 raise HTTPException(status_code=404, detail="Web UI index.html not found")
-            return FileResponse(str(index_html), media_type="text/html")
+            return FileResponse(str(index_html), media_type="text/html", headers=no_cache_headers)
 
         @app.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa_fallback(full_path: str) -> FileResponse:
@@ -160,7 +165,7 @@ def create_app(
             ):
                 return FileResponse(str(candidate))
             if index_html.is_file():
-                return FileResponse(str(index_html), media_type="text/html")
+                return FileResponse(str(index_html), media_type="text/html", headers=no_cache_headers)
             raise HTTPException(status_code=404, detail="Not Found")
 
     return app
