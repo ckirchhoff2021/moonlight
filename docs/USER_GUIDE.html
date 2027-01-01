@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Moonlight 使用说明书 — Apple Silicon 本地统一 AI 工作台</title>
+  <style>
+    :root {
+      --bg: #080b12;
+      --bg-elev: #0f1421;
+      --bg-card: #131929;
+      --bg-code: #0b0f19;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --text: #e6ecf8;
+      --muted: #93a2bd;
+      --accent: #7c8cff;
+      --accent-2: #a855f7;
+      --accent-soft: rgba(124, 140, 255, 0.14);
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+      --grad: linear-gradient(135deg, #6366f1 0%, #8b5cf6 52%, #38bdf8 100%);
+    }
+
+    html[data-theme="light"] {
+      --bg: #f6f7fb;
+      --bg-elev: #ffffff;
+      --bg-card: #ffffff;
+      --bg-code: #f1f4fa;
+      --border: rgba(15, 23, 42, 0.1);
+      --border-strong: rgba(15, 23, 42, 0.18);
+      --text: #111827;
+      --muted: #556074;
+      --accent: #4f46e5;
+      --accent-2: #7c3aed;
+      --accent-soft: rgba(79, 70, 229, 0.1);
+      --emerald: #059669;
+      --amber: #d97706;
+      --rose: #e11d48;
+      --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    /* Layout */
+    .layout {
+      display: grid;
+      grid-template-columns: 280px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      background: var(--bg-elev);
+      border-right: 1px solid var(--border);
+      padding: 20px 16px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+    }
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: var(--grad);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-weight: 700;
+      font-size: 18px;
+      box-shadow: 0 6px 18px rgba(99, 102, 241, 0.35);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .brand-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .brand-title { font-weight: 700; font-size: 15px; letter-spacing: -0.02em; }
+    .brand-sub { font-size: 11px; color: var(--muted); }
+
+    .theme-btn {
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .theme-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    .search-box {
+      position: relative;
+    }
+    .search-box input {
+      width: 100%;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-size: 12.5px;
+      outline: none;
+    }
+    .search-box input:focus { border-color: var(--accent); }
+
+    .toc {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      flex: 1;
+    }
+    .toc-group {
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 12px 10px 4px;
+      font-weight: 600;
+    }
+    .toc a {
+      color: var(--muted);
+      padding: 7px 10px;
+      border-radius: 9px;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .toc a:hover {
+      background: var(--accent-soft);
+      color: var(--text);
+      text-decoration: none;
+    }
+    .toc a.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    /* Main Content */
+    main {
+      max-width: 980px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 36px 40px 96px;
+    }
+
+    /* Hero */
+    .hero {
+      position: relative;
+      border-radius: 22px;
+      border: 1px solid var(--border);
+      background:
+        radial-gradient(circle at 88% 18%, rgba(124, 140, 255, 0.22), transparent 46%),
+        radial-gradient(circle at 12% 85%, rgba(56, 189, 248, 0.14), transparent 44%),
+        var(--bg-card);
+      padding: 34px 36px;
+      box-shadow: var(--shadow);
+      margin-bottom: 34px;
+    }
+    .hero-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid rgba(124, 140, 255, 0.25);
+    }
+    .badge.green { background: rgba(52, 211, 153, 0.12); color: var(--emerald); border-color: rgba(52, 211, 153, 0.28); }
+    .badge.amber { background: rgba(251, 191, 36, 0.12); color: var(--amber); border-color: rgba(251, 191, 36, 0.28); }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 32px;
+      line-height: 1.2;
+      letter-spacing: -0.03em;
+    }
+    .hero p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 15px;
+      max-width: 720px;
+    }
+    .hero-actions {
+      margin-top: 22px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 9px 16px;
+      border-radius: 11px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--text);
+      transition: transform 0.12s, border-color 0.15s;
+    }
+    .btn:hover { text-decoration: none; border-color: var(--accent); transform: translateY(-1px); }
+    .btn.primary {
+      background: var(--grad);
+      color: #fff;
+      border: none;
+      box-shadow: 0 8px 22px rgba(99, 102, 241, 0.35);
+    }
+
+    /* Sections */
+    section {
+      margin-bottom: 42px;
+      scroll-margin-top: 24px;
+    }
+    h2 {
+      font-size: 22px;
+      letter-spacing: -0.02em;
+      margin: 0 0 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .sec-num {
+      display: inline-grid;
+      place-items: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    h3 {
+      font-size: 16px;
+      margin: 22px 0 10px;
+      letter-spacing: -0.01em;
+    }
+    p { margin: 8px 0 12px; }
+    ul, ol { padding-left: 20px; margin: 8px 0 14px; }
+    li { margin-bottom: 6px; }
+
+    /* Cards & Grids */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin: 14px 0;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin: 14px 0;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 16px 18px;
+    }
+    .card-title {
+      font-weight: 700;
+      font-size: 14px;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card p { font-size: 13px; color: var(--muted); margin: 0; }
+
+    /* Callouts */
+    .callout {
+      border-radius: 13px;
+      padding: 13px 16px;
+      margin: 14px 0;
+      font-size: 13.5px;
+      border: 1px solid var(--border);
+      background: var(--accent-soft);
+    }
+    .callout.warn {
+      background: rgba(251, 191, 36, 0.1);
+      border-color: rgba(251, 191, 36, 0.3);
+    }
+    .callout.ok {
+      background: rgba(52, 211, 153, 0.1);
+      border-color: rgba(52, 211, 153, 0.3);
+    }
+    .callout strong { color: var(--text); }
+
+    /* Code blocks */
+    code {
+      font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--bg-code);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 6px;
+    }
+    .code-wrap {
+      position: relative;
+      margin: 12px 0 16px;
+      border-radius: 13px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--bg-code);
+    }
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 12px;
+      font-size: 11px;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      font-family: "SF Mono", ui-monospace, monospace;
+    }
+    .copy-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { color: var(--text); border-color: var(--accent); }
+    pre {
+      margin: 0;
+      padding: 13px 16px;
+      overflow-x: auto;
+      font-family: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--text);
+    }
+    pre code { border: none; background: transparent; padding: 0; font-size: inherit; }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      margin: 14px 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      background: var(--bg-code);
+    }
+    tr:last-child td { border-bottom: none; }
+
+    kbd {
+      font-family: "SF Mono", ui-monospace, monospace;
+      font-size: 11.5px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-code);
+      box-shadow: inset 0 -1px 0 var(--border-strong);
+    }
+
+    /* Theme swatches */
+    .swatch-row { display: flex; gap: 5px; }
+    .swatch {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.22);
+    }
+
+    /* SVG Architecture */
+    .arch-box {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      margin: 14px 0;
+      overflow-x: auto;
+    }
+
+    @media (max-width: 920px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { position: relative; height: auto; border-right: none; border-bottom: 1px solid var(--border); }
+      main { padding: 24px 18px 64px; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <!-- Left Navigation -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-left">
+          <div class="brand-icon">
+            <img src="../desktop/assets/moonlight_icon_1024.png" alt="Moonlight" onerror="this.remove(); this.parentElement.textContent='M';" />
+          </div>
+          <div>
+            <div class="brand-title">Moonlight</div>
+            <div class="brand-sub">完整使用说明书 v0.1</div>
+          </div>
+        </div>
+        <button class="theme-btn" id="themeToggle" type="button" title="切换暗色 / 浅色">☀️ 浅色</button>
+      </div>
+
+      <div class="search-box">
+        <input id="tocFilter" type="search" placeholder="筛选目录章节..." />
+      </div>
+
+      <nav class="toc" id="tocNav">
+        <div class="toc-group">起步</div>
+        <a href="#overview">1. 产品概览与架构</a>
+        <a href="#quickstart">2. 安装与 3 分钟快速开始</a>
+        <a href="#launch">3. 三种启动方式</a>
+
+        <div class="toc-group">日常使用</div>
+        <a href="#workspace">4. 项目空间与右侧文件预览</a>
+        <a href="#chat">5. 对话、模型与安全审批</a>
+        <a href="#inspector">6. 右侧 Inspector 四大面板</a>
+
+        <div class="toc-group">本机核心能力</div>
+        <a href="#offline">7. 离线推理与零部署测试</a>
+        <a href="#cli-dispatch">8. 外部 CLI 编排与任务</a>
+        <a href="#kb-memory">9. Obsidian 知识库与记忆</a>
+        <a href="#evolution">10. 三层自进化闭环</a>
+
+        <div class="toc-group">进阶与参考</div>
+        <a href="#themes">11. 主题配色与快捷键</a>
+        <a href="#cli-ref">12. CLI 命令行参考</a>
+        <a href="#integrations">13. OpenAI API 与 MCP</a>
+        <a href="#faq">14. 常见问题排查</a>
+      </nav>
+    </aside>
+
+    <!-- Main Document -->
+    <main>
+      <div class="hero">
+        <div class="hero-badges">
+          <span class="badge">Apple Silicon Native</span>
+          <span class="badge green">Unified Daemon :4800</span>
+          <span class="badge amber">32GB Memory Guard</span>
+        </div>
+        <h1>Moonlight 使用说明书</h1>
+        <p>
+          面向 Apple Silicon 本地工作站的通用 AI 智能体平台。通过统一本地 Daemon 同时驱动
+          <strong>macOS 原生桌面 App</strong>、<strong>React Web UI</strong> 与 <strong>终端 CLI / TUI</strong>，
+          深度整合项目工作区浏览、本地离线 MLX/mflux 推理、外部 CLI 编排、Obsidian 知识库与带护栏的自进化闭环。
+        </p>
+        <div class="hero-actions">
+          <a class="btn primary" href="#quickstart">🚀 立即开始</a>
+          <a class="btn" href="#workspace">📁 项目空间与文件预览</a>
+          <a class="btn" href="#offline">⚡ 零部署离线推理</a>
+          <a class="btn" href="USER_GUIDE.md">📄 查看 Markdown 版</a>
+        </div>
+      </div>
+
+      <!-- 1. Overview -->
+      <section id="overview">
+        <h2><span class="sec-num">1</span>产品概览与架构</h2>
+        <p>
+          Moonlight 的核心设计原则是<strong>单一真理源（Single Source of Truth）</strong>：所有会话记录、权限审批、任务队列、产物文件与本地模型进程均由本地 FastAPI Daemon（<code>127.0.0.1:4800</code>）统一管理，桌面 App、浏览器和终端 CLI 实时共享同一状态机。
+        </p>
+
+        <div class="arch-box">
+          <svg viewBox="0 0 840 270" width="100%" height="auto" xmlns="http://www.w3.org/2000/svg" style="font-family:-apple-system,sans-serif;">
+            <defs>
+              <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#6366f1" />
+                <stop offset="100%" stop-color="#8b5cf6" />
+              </linearGradient>
+            </defs>
+            <!-- Clients -->
+            <rect x="20" y="16" width="245" height="52" rx="12" fill="rgba(124,140,255,0.14)" stroke="#7c8cff" stroke-width="1.2"/>
+            <text x="142" y="38" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">macOS 桌面 App</text>
+            <text x="142" y="55" text-anchor="middle" fill="#93a2bd" font-size="11">/Applications/Moonlight.app</text>
+
+            <rect x="297" y="16" width="245" height="52" rx="12" fill="rgba(124,140,255,0.14)" stroke="#7c8cff" stroke-width="1.2"/>
+            <text x="420" y="38" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">React Web Chat UI</text>
+            <text x="420" y="55" text-anchor="middle" fill="#93a2bd" font-size="11">http://127.0.0.1:4800</text>
+
+            <rect x="575" y="16" width="245" height="52" rx="12" fill="rgba(124,140,255,0.14)" stroke="#7c8cff" stroke-width="1.2"/>
+            <text x="697" y="38" text-anchor="middle" fill="currentColor" font-size="13" font-weight="700">终端 CLI / TUI &amp; MCP</text>
+            <text x="697" y="55" text-anchor="middle" fill="#93a2bd" font-size="11">moonlight / -p / OpenAI API</text>
+
+            <!-- Arrows -->
+            <line x1="142" y1="68" x2="142" y2="96" stroke="#7c8cff" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <line x1="420" y1="68" x2="420" y2="96" stroke="#7c8cff" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <line x1="697" y1="68" x2="697" y2="96" stroke="#7c8cff" stroke-width="1.5" stroke-dasharray="4 3"/>
+
+            <!-- Daemon Core -->
+            <rect x="20" y="96" width="800" height="70" rx="14" fill="url(#g1)" opacity="0.92"/>
+            <text x="420" y="124" text-anchor="middle" fill="#ffffff" font-size="15" font-weight="700">Moonlight Unified Daemon (FastAPI · REST / WS / SSE)</text>
+            <text x="420" y="147" text-anchor="middle" fill="rgba(255,255,255,0.88)" font-size="12">Agent Runtime (deepagents / native) · ApprovalFSM · Workspace Explorer · SQLite Store</text>
+
+            <!-- Bottom Capabilities -->
+            <rect x="20" y="192" width="188" height="62" rx="11" fill="rgba(52,211,153,0.12)" stroke="#34d399" stroke-width="1.1"/>
+            <text x="114" y="217" text-anchor="middle" fill="currentColor" font-size="12.5" font-weight="700">本地离线推理</text>
+            <text x="114" y="236" text-anchor="middle" fill="#93a2bd" font-size="10.5">MLX / OptiQ / mflux / 5 venv</text>
+
+            <rect x="224" y="192" width="188" height="62" rx="11" fill="rgba(251,191,36,0.12)" stroke="#fbbf24" stroke-width="1.1"/>
+            <text x="318" y="217" text-anchor="middle" fill="currentColor" font-size="12.5" font-weight="700">外部 CLI 编排</text>
+            <text x="318" y="236" text-anchor="middle" fill="#93a2bd" font-size="10.5">media-cli / codex / agy / mas</text>
+
+            <rect x="428" y="192" width="188" height="62" rx="11" fill="rgba(56,189,248,0.12)" stroke="#38bdf8" stroke-width="1.1"/>
+            <text x="522" y="217" text-anchor="middle" fill="currentColor" font-size="12.5" font-weight="700">知识库 &amp; 多层记忆</text>
+            <text x="522" y="236" text-anchor="middle" fill="#93a2bd" font-size="10.5">Obsidian + Qwen3-Embed FAISS</text>
+
+            <rect x="632" y="192" width="188" height="62" rx="11" fill="rgba(168,85,247,0.12)" stroke="#a855f7" stroke-width="1.1"/>
+            <text x="726" y="217" text-anchor="middle" fill="currentColor" font-size="12.5" font-weight="700">带护栏自进化</text>
+            <text x="726" y="236" text-anchor="middle" fill="#93a2bd" font-size="10.5">L1 /learn · L2 Skill · L3 RSI</text>
+          </svg>
+        </div>
+      </section>
+
+      <!-- 2. Quickstart -->
+      <section id="quickstart">
+        <h2><span class="sec-num">2</span>安装与 3 分钟快速开始</h2>
+
+        <h3>第一步：安装依赖并构建前端与桌面 App</h3>
+        <div class="code-wrap">
+          <div class="code-head"><span>zsh</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code>cd /Users/chenxiang/Downloads/Git/moonlight
+
+# 1. 安装 Python 独立虚拟环境 (.venv)
+uv sync
+
+# 2. 编译 React 前端
+cd web && npm install && npm run build && cd ..
+
+# 3. 编译并安装 macOS 原生 App 到 /Applications/Moonlight.app
+bash desktop/build_macos_app.sh --install</code></pre>
+        </div>
+
+        <h3>第二步：配置 <code>.env</code> 主力云端模型</h3>
+        <p>复制 <code>.env.example</code> 到 <code>.env</code>，按 <code>&lt;前缀&gt;_API_KEY</code> / <code>_API_URL</code> / <code>_MODEL_NAME</code> 填写，系统会自动识别为顶部下拉可选的主力模型：</p>
+        <div class="code-wrap">
+          <div class="code-head"><span>.env</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code>SEED_2_1_API_KEY=your-api-key
+SEED_2_1_API_URL=https://ark.cn-beijing.volces.com/api/v3
+SEED_2_1_MODEL_NAME=your-endpoint-id
+
+DEEPSEEK_V4_PRO_API_KEY=your-api-key
+DEEPSEEK_V4_PRO_API_URL=https://ark.cn-beijing.volces.com/api/v3
+DEEPSEEK_V4_PRO_MODEL_NAME=your-endpoint-id</code></pre>
+        </div>
+
+        <div class="callout ok">
+          <strong>隐私安全保证：</strong> <code>.env</code> 已被 Git 忽略，所有密钥在日志、SQLite、Trace 与接口响应中均自动脱敏，不会泄露到前端或仓库中。
+        </div>
+      </section>
+
+      <!-- 3. Launch Modes -->
+      <section id="launch">
+        <h2><span class="sec-num">3</span>三种启动方式</h2>
+        <div class="grid-3">
+          <div class="card">
+            <div class="card-title">🖥️ macOS 桌面 App <span class="badge">推荐</span></div>
+            <p>直接双击 <code>/Applications/Moonlight.app</code> 或执行 <code>open -a /Applications/Moonlight.app</code>。内置原生文件夹选择弹窗、菜单栏快捷键与自动拉起 Daemon。</p>
+          </div>
+          <div class="card">
+            <div class="card-title">🌐 浏览器 Web UI</div>
+            <p>运行 <code>.venv/bin/moonlight hub</code>，自动启动 Daemon 并在浏览器打开 <code>http://127.0.0.1:4800</code>。</p>
+          </div>
+          <div class="card">
+            <div class="card-title">⌨️ 终端 CLI / TUI</div>
+            <p>运行 <code>.venv/bin/moonlight</code> 启动终端交互 TUI，或用 <code>-p "prompt"</code> 进行非交互脚本调用。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Workspace & File Preview -->
+      <section id="workspace">
+        <h2><span class="sec-num">4</span>项目空间与右侧文件预览</h2>
+        <p>每个 Session 均可独立绑定自己的项目目录（就像 Codex 与 Antigravity），并在右侧面板实时浏览和预览项目文件。</p>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">1) 创建会话时指定项目目录</div>
+            <p>
+              点击左侧栏 <strong><code>+ New</code></strong>（或按 <kbd>Cmd</kbd>+<kbd>N</kbd>）弹出 <strong>New Session</strong> 弹窗：
+              点击 <strong><code>Choose Folder...</code></strong> 呼出 macOS 原生选文件夹弹窗，或点 <strong><code>Browse</code></strong> 逐级浏览目录、或直接点选 <strong>Recent Project Directories</strong>。
+            </p>
+          </div>
+          <div class="card">
+            <div class="card-title">2) 右侧实时文件树与预览</div>
+            <p>
+              右侧 Inspector 默认打开 <strong><code>Files</code></strong> 标签：
+              <strong><code>Explorer</code></strong> 展示完整项目文件树（支持文件名过滤、隐藏文件开关与 Git 状态标记）；
+              <strong><code>Changes</code></strong> 展示未提交的 Git Diff。点击任意文件即刻在下方预览，支持全屏放大与 <strong><code>@</code></strong> 一键引用到对话。
+            </p>
+          </div>
+        </div>
+
+        <div class="callout">
+          <strong>支持的文件预览类型：</strong> 代码与文本（带行号、支持复制）、Markdown（渲染视图 / Raw 源码一键切换）、图片（PNG/JPG/WebP/SVG）、音频、视频与 PDF。同时严格拦截目录穿越与 <code>.env</code> 敏感文件。
+        </div>
+      </section>
+
+      <!-- 5. Chat, Models & Approvals -->
+      <section id="chat">
+        <h2><span class="sec-num">5</span>对话、模型切换与安全审批</h2>
+        <h3>模型选择</h3>
+        <ul>
+          <li><strong>云端主力模型（<code>.env</code>）</strong>：直接点击顶部模型下拉框切换。</li>
+          <li><strong>本机可部署 MLX 模型（<code>Qwen3.5-4B</code> / <code>9B</code>）</strong>：离线时呈灰显不可直接选中，点击右侧 <strong><code>Start</code></strong> 按钮即可一键拉起 <code>:8103</code> 服务并自动切换，不用时点 <strong><code>Stop</code></strong> 释放内存。</li>
+        </ul>
+
+        <h3>三档权限安全模式</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>模式</th><th>放行策略</th><th>推荐用途</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>plan</code></td>
+                <td>只读规划，拦截所有写入、危险命令及外部写操作 CLI</td>
+                <td>代码走读、架构评审、只读问答</td>
+              </tr>
+              <tr>
+                <td><code>accept-edits</code>（默认）</td>
+                <td>文件读写与本地离线服务放行；破坏性 Shell 与外部收费/写操作 CLI 弹窗审批</td>
+                <td>日常开发与科研任务（推荐）</td>
+              </tr>
+              <tr>
+                <td><code>auto</code></td>
+                <td>自动放行绝大多数工具调用</td>
+                <td>受信任工作区内的全自动批处理</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 6. Inspector -->
+      <section id="inspector">
+        <h2><span class="sec-num">6</span>右侧 Inspector 四大面板</h2>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">📁 Files（默认）</div>
+            <p>当前会话项目目录的文件树浏览器（<code>Explorer</code>）、代码/Markdown/媒体文件预览，以及 Git 变更 Diff（<code>Changes</code>）。</p>
+          </div>
+          <div class="card">
+            <div class="card-title">📦 Artifacts</div>
+            <p>自动归档本会话生成的图片、音频、视频、报告等产物（含 <code>media-cli</code> / <code>mflux</code> 输出），支持点击全屏灯箱与一键下载。</p>
+          </div>
+          <div class="card">
+            <div class="card-title">📋 Tasks</div>
+            <p>实时观测外部 CLI 派单任务与后台作业进度、命令详情，并支持一键取消。</p>
+          </div>
+          <div class="card">
+            <div class="card-title">🧠 Context</div>
+            <p>查看当前会话的 Runtime 引擎、权限模式、<code>cwd</code>、Obsidian 引用来源与命中的长期记忆。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. Offline Inference -->
+      <section id="offline">
+        <h2><span class="sec-num">7</span>本地离线推理与零部署测试</h2>
+        <p>在左侧导航进入 <strong><code>Capabilities Hub</code></strong>，可统一管理 6 项离线模型服务、6 个外部 CLI、本地 Skills 与 16 个 Web Studios，并实时监控 Apple Silicon 32GB 统一内存占用。</p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Service ID</th><th>端口</th><th>模型 / 能力</th><th>隔离 venv</th><th>预估内存</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>timeseries</code></td><td><code>:8000</code></td><td>TimesFM 3.0 MLX / TimesFM 2.5 / Chronos-2</td><td><code>.venv</code></td><td>~1.8 GB</td></tr>
+              <tr><td><code>stt</code></td><td><code>:8101</code></td><td>SenseVoiceSmall 本地语音识别</td><td><code>.venv-tts</code></td><td>~1.2 GB</td></tr>
+              <tr><td><code>tts</code></td><td><code>:8102</code></td><td>CosyVoice2 / CosyVoice3 零样本声音克隆</td><td><code>.venv-cosyvoice</code></td><td>~2.2 GB</td></tr>
+              <tr><td><code>qwen35-4b</code></td><td><code>:8103</code></td><td>Qwen3.5-4B-OptiQ-4bit 本地对话</td><td><code>.venv-optiq</code></td><td>~3.8 GB</td></tr>
+              <tr><td><code>qwen35-9b</code></td><td><code>:8103</code></td><td>Qwen3.5-9B-OptiQ-4bit 本地对话（重型）</td><td><code>.venv-optiq</code></td><td>~7.5 GB</td></tr>
+              <tr><td><code>embedding</code></td><td><code>:8104</code></td><td>Qwen3-Embedding-0.6B-bf16 本地向量化</td><td><code>.venv</code></td><td>~1.4 GB</td></tr>
+              <tr><td><code>mflux-image</code></td><td><code>:8105</code></td><td>Qwen-Image-2.1-mflux-q4 本地离线生图（重型）</td><td><code>.venv-mflux</code></td><td>~8.5 GB</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>零部署直接代码推理（Direct Offline Test）</h3>
+        <p>点击任意离线模型卡片上的 <strong><code>Offline Test</code></strong> 按钮，即可在<strong>不部署常驻服务、不消耗云端大模型 Token</strong> 的情况下直接输入指令、上传音频或输入时序数据完成离线测试（支持 <code>Auto</code> / <code>Direct Code</code> / <code>Resident Service</code> 三种执行模式）。</p>
+        <div class="code-wrap">
+          <div class="code-head"><span>zsh — 命令行零部署离线推理示例</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code># 零部署直接调用 Qwen-Image-2.1-mflux-q4 生图（跑完即释放内存）
+.venv/bin/moonlight service invoke mflux-image "A serene bamboo forest at dawn" --mode code
+
+# 零部署测试本地 Embedding 向量化
+.venv/bin/moonlight service invoke embedding "Apple Silicon unified memory" --mode code</code></pre>
+        </div>
+      </section>
+
+      <!-- 8. External CLIs -->
+      <section id="cli-dispatch">
+        <h2><span class="sec-num">8</span>外部 CLI 编排与后台任务</h2>
+        <p>内置声明式适配器，统一接入本机 <code>media-cli</code>、<code>codex</code>、<code>agy</code>、<code>hermes</code>、<code>mas</code>、<code>obsidian</code>。</p>
+        <div class="code-wrap">
+          <div class="code-head"><span>对话中 @cli 显式点名示例</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code>@media-cli image --prompt "Minimalist glowing crescent moon icon, dark glass aesthetic"
+@codex Review the workspace file preview endpoints and suggest edge-case tests
+@obsidian search "RLVR"</code></pre>
+        </div>
+        <div class="callout warn">
+          <strong>提示：</strong> 如果使用 <code>@media-cli</code> 生图时收到 <code>Denied by Moonlight ApprovalFSM (mode=plan)</code>，请将顶部栏权限模式从 <code>plan</code> 切换为 <code>accept-edits</code> 后重试。
+        </div>
+      </section>
+
+      <!-- 9. KB & Memory -->
+      <section id="kb-memory">
+        <h2><span class="sec-num">9</span>Obsidian 知识库与多层记忆</h2>
+        <p>进入左侧导航 <strong><code>Knowledge &amp; Memory</code></strong>：</p>
+        <ul>
+          <li><strong>默认挂载本地 Obsidian Vault</strong>：严格遵循四层渐进式检索协议（索引 → 大纲/关键词 → 局部精读 → 双链扩展），支持一键构建 <code>Qwen3-Embedding</code> + FAISS 混合语义索引。</li>
+          <li><strong>每日日记维护</strong>：直接在页面内读取与追加当日日记（<code>Daily Journal</code>）。</li>
+          <li><strong>透明记忆管理</strong>：支持按层级查看、检索、编辑、置顶、删除长期记忆，并可一键导出沉淀到 Obsidian。</li>
+        </ul>
+      </section>
+
+      <!-- 10. Evolution -->
+      <section id="evolution">
+        <h2><span class="sec-num">10</span>三层自进化闭环（L1 / L2 / L3）</h2>
+        <div class="grid-3">
+          <div class="card">
+            <div class="card-title">L1 经验反思</div>
+            <p>点击 Chat 顶部的 <strong><code>Learn</code></strong> 按钮，自动总结会话经验与用户偏好，提炼为记忆写入提案。</p>
+          </div>
+          <div class="card">
+            <div class="card-title">L2 Skill / Prompt 优化</div>
+            <p>基于对话 Trace 与点赞反馈，联动 <code>skill-optimizer</code> 生成改进 Diff 与回归评估。</p>
+          </div>
+          <div class="card">
+            <div class="card-title">L3 递归自改进</div>
+            <p>桥接 <code>rsi-cli</code>（Pareto / Holdout 防奖励劫持）与 <code>harness_rl</code> 本地 MLX GRPO 训练。</p>
+          </div>
+        </div>
+        <div class="callout ok">
+          <strong>安全护栏：</strong> 所有进化提案均需人工 <strong><code>Approve</code></strong> 后才生效，并自动保留版本快照支持一键 <strong><code>Rollback</code></strong>。
+        </div>
+      </section>
+
+      <!-- 11. Themes & Shortcuts -->
+      <section id="themes">
+        <h2><span class="sec-num">11</span>主题配色与快捷键</h2>
+        <p>点击左侧边栏右上角的调色板图标（或前往 <strong><code>Settings → Appearance &amp; Color Themes</code></strong>）即可在 6 套配色间即时切换：</p>
+        <div class="grid-3">
+          <div class="card">
+            <div class="card-title">Midnight Indigo <span class="swatch-row"><span class="swatch" style="background:#080b12"></span><span class="swatch" style="background:#6366f1"></span></span></div>
+            <p>深邃午夜靛蓝（默认暗色）</p>
+          </div>
+          <div class="card">
+            <div class="card-title">Nordic Aurora <span class="swatch-row"><span class="swatch" style="background:#0a1218"></span><span class="swatch" style="background:#2dd4bf"></span></span></div>
+            <p>北欧极光青绿护眼暗色</p>
+          </div>
+          <div class="card">
+            <div class="card-title">Obsidian Amber <span class="swatch-row"><span class="swatch" style="background:#100d0a"></span><span class="swatch" style="background:#f59e0b"></span></span></div>
+            <p>黑曜石与暖琥珀金暗色</p>
+          </div>
+          <div class="card">
+            <div class="card-title">Sakura Dusk <span class="swatch-row"><span class="swatch" style="background:#130c18"></span><span class="swatch" style="background:#f472b6"></span></span></div>
+            <p>暮光樱粉与深紫暗色</p>
+          </div>
+          <div class="card">
+            <div class="card-title">Warm Paper <span class="swatch-row"><span class="swatch" style="background:#faf7f2"></span><span class="swatch" style="background:#d97706"></span></span></div>
+            <p>柔和暖纸感浅色主题</p>
+          </div>
+          <div class="card">
+            <div class="card-title">Frost Minimal <span class="swatch-row"><span class="swatch" style="background:#f8fafc"></span><span class="swatch" style="background:#0284c7"></span></span></div>
+            <p>极简冰川白浅色主题</p>
+          </div>
+        </div>
+
+        <h3>桌面 App 快捷键速查</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>快捷键</th><th>说明</th></tr></thead>
+            <tbody>
+              <tr><td><kbd>Cmd</kbd> + <kbd>N</kbd></td><td>新建 Session 并配置独立项目目录</td></tr>
+              <tr><td><kbd>Cmd</kbd> + <kbd>O</kbd></td><td>呼出 macOS 原生文件夹选择器切换项目空间</td></tr>
+              <tr><td><kbd>Cmd</kbd> + <kbd>R</kbd></td><td>强制从源刷新界面（跳过缓存）</td></tr>
+              <tr><td><kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd></td><td>一键重启本地 Moonlight Daemon</td></tr>
+              <tr><td><kbd>Cmd</kbd> + <kbd>Shift</kbd> + <kbd>O</kbd></td><td>在系统默认浏览器中打开当前页面</td></tr>
+              <tr><td><kbd>Cmd</kbd> + <kbd>+</kbd> / <kbd>-</kbd> / <kbd>0</kbd></td><td>缩放界面 / 重置为 100%</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 12. CLI Reference -->
+      <section id="cli-ref">
+        <h2><span class="sec-num">12</span>CLI 命令行参考</h2>
+        <div class="code-wrap">
+          <div class="code-head"><span>zsh</span><button class="copy-btn" type="button">Copy</button></div>
+          <pre><code># 交互与单次任务
+.venv/bin/moonlight                                    # 终端 TUI
+.venv/bin/moonlight hub                                # 启动 Daemon + 打开浏览器
+.venv/bin/moonlight --cwd /path/to/repo -p "总结架构"   # 非交互执行
+.venv/bin/moonlight -c                                 # 续接最近会话
+
+# Daemon 与诊断
+.venv/bin/moonlight daemon start | stop | status | logs
+.venv/bin/moonlight doctor                             # 环境只读体检
+.venv/bin/moonlight capabilities                       # 四大能力总览
+.venv/bin/moonlight test run --suite quick             # 快速能力测试
+
+# 离线服务与外部 CLI
+.venv/bin/moonlight service list
+.venv/bin/moonlight service start qwen35-4b
+.venv/bin/moonlight service invoke mflux-image "glowing moon" --mode code
+.venv/bin/moonlight dispatch media-cli "image --prompt 'bamboo forest'"
+
+# 知识库、记忆与自进化
+.venv/bin/moonlight kb search "GRPO"
+.venv/bin/moonlight kb journal "完成了 Moonlight 工作区文件预览功能"
+.venv/bin/moonlight memory list
+.venv/bin/moonlight evolve status</code></pre>
+        </div>
+      </section>
+
+      <!-- 13. Integrations -->
+      <section id="integrations">
+        <h2><span class="sec-num">13</span>OpenAI 兼容 API 与 MCP 接入</h2>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-title">OpenAI 兼容端点</div>
+            <p>Base URL：<code>http://127.0.0.1:4800/v1</code><br/>支持 <code>GET /v1/models</code> 与 <code>POST /v1/chat/completions</code>（含流式 SSE），可直接接入任何兼容 OpenAI 协议的 IDE 或脚本。</p>
+          </div>
+          <div class="card">
+            <div class="card-title">MCP Server (stdio)</div>
+            <p>启动命令：<code>/Users/chenxiang/Downloads/Git/moonlight/.venv/bin/moonlight mcp</code>，将 Moonlight 工具与外部 CLI 派单能力暴露给其他智能体。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 14. FAQ -->
+      <section id="faq">
+        <h2><span class="sec-num">14</span>常见问题排查</h2>
+        <ul>
+          <li><strong>更新代码后桌面 App 界面没变？</strong> 按 <kbd>Cmd</kbd>+<kbd>R</kbd> 强制从源刷新，或通过菜单 <code>Moonlight → Restart Local Daemon</code> 重启服务；若修改了前端代码请先执行 <code>cd web &amp;&amp; npm run build</code>。</li>
+          <li><strong>调用 <code>media-cli</code> 被拒绝？</strong> 确认当前会话不是 <code>plan</code> 只读模式，切换到 <code>accept-edits</code> 后在审批卡片点击 <code>Allow Once</code>。</li>
+          <li><strong>本地 Qwen3.5 无法选中？</strong> 需先在模型下拉框中点击右侧 <code>Start</code> 拉起服务；可通过 <code>.venv/bin/moonlight service logs qwen35-4b</code> 排查。</li>
+          <li><strong>一键定位所有环境问题：</strong> 运行 <code>.venv/bin/moonlight doctor</code>，或打开 <code>~/.moonlight/logs/daemon.log</code> 查看详细日志。</li>
+        </ul>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // Light / Dark theme toggle
+    const themeBtn = document.getElementById('themeToggle');
+    const savedTheme = localStorage.getItem('moonlight_docs_theme') || 'dark';
+    const applyTheme = (t) => {
+      document.documentElement.setAttribute('data-theme', t);
+      themeBtn.textContent = t === 'dark' ? '☀️ 浅色' : '🌙 暗色';
+      localStorage.setItem('moonlight_docs_theme', t);
+    };
+    applyTheme(savedTheme);
+    themeBtn.addEventListener('click', () => {
+      applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+    });
+
+    // Copy buttons
+    document.querySelectorAll('.copy-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const code = btn.closest('.code-wrap')?.querySelector('pre')?.innerText || '';
+        try {
+          await navigator.clipboard.writeText(code);
+          const orig = btn.textContent;
+          btn.textContent = 'Copied ✓';
+          setTimeout(() => (btn.textContent = orig), 1500);
+        } catch {
+          btn.textContent = 'Failed';
+        }
+      });
+    });
+
+    // TOC filter
+    const filterInput = document.getElementById('tocFilter');
+    const tocLinks = Array.from(document.querySelectorAll('#tocNav a'));
+    filterInput.addEventListener('input', () => {
+      const q = filterInput.value.trim().toLowerCase();
+      tocLinks.forEach((a) => {
+        a.style.display = !q || a.textContent.toLowerCase().includes(q) ? 'flex' : 'none';
+      });
+    });
+
+    // Scrollspy highlight
+    const sections = Array.from(document.querySelectorAll('main section[id]'));
+    const onScroll = () => {
+      const y = window.scrollY + 120;
+      let current = sections[0]?.id;
+      for (const sec of sections) {
+        if (sec.offsetTop <= y) current = sec.id;
+      }
+      tocLinks.forEach((a) => {
+        a.classList.toggle('active', a.getAttribute('href') === '#' + current);
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  </script>
+</body>
+</html>
