@@ -333,6 +333,12 @@ export interface SkillDTO {
   missing_deps: string[];
   examples: string[];
   content_md?: string;
+  tags?: string[];
+  in_workspace?: boolean;
+  mounted_in_workspace?: boolean;
+  mount_type?: 'symlink' | 'copy' | 'local' | null;
+  workspace_path?: string | null;
+  source_dir?: string;
 }
 
 export interface StudioDTO {

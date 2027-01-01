@@ -29,6 +29,17 @@ class CapabilityTestReq(BaseModel):
     target_id: str | None = None
 
 
+class SkillMountReq(BaseModel):
+    skill_name: str
+    cwd: str
+    mode: Literal["symlink", "copy"] = "symlink"
+
+
+class SkillUnmountReq(BaseModel):
+    skill_name: str
+    cwd: str
+
+
 @router.get("/api/v1/skills")
 async def list_skills(
     request: Request,
@@ -37,6 +48,8 @@ async def list_skills(
     category: str | None = None,
     source: SkillSource | None = None,
     ready_only: bool = False,
+    cwd: str | None = None,
+    workspace_only: bool = False,
 ) -> list[dict[str, Any]]:
     state = _state(request)
     skills = state.skills_scanner.list_skills(
@@ -45,8 +58,44 @@ async def list_skills(
         category=category,
         source=source,
         ready_only=ready_only,
+        cwd=cwd,
+        workspace_only=workspace_only,
     )
     return [s.model_dump(mode="json") for s in skills]
+
+
+@router.post("/api/v1/skills/mount")
+async def mount_skill(request: Request, req: SkillMountReq) -> dict[str, Any]:
+    """Mount a skill from the library into `<cwd>/.agents/skills/<skill_name>` (Codex standard)."""
+    state = _state(request)
+    try:
+        return state.skills_scanner.mount_skill_to_workspace(
+            req.skill_name,
+            req.cwd,
+            mode=req.mode,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+@router.post("/api/v1/skills/unmount")
+async def unmount_skill(request: Request, req: SkillUnmountReq) -> dict[str, Any]:
+    """Unmount a previously mounted skill from `<cwd>/.agents/skills/<skill_name>`."""
+    state = _state(request)
+    try:
+        return state.skills_scanner.unmount_skill_from_workspace(req.skill_name, req.cwd)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
 
 @router.get("/api/v1/studios")

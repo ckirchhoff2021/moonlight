@@ -85,6 +85,7 @@ interface AppContextValue {
   refreshAll: () => Promise<void>;
   refreshSessions: () => Promise<void>;
   refreshServicesAndMemory: () => Promise<void>;
+  refreshSkills: (targetCwd?: string) => Promise<void>;
   refreshTasks: () => Promise<void>;
   refreshSessionFiles: () => Promise<void>;
   selectSession: (id: string) => Promise<void>;
@@ -236,6 +237,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (svcRes.status === 'fulfilled') setServices(svcRes.value);
   }, []);
 
+  const refreshSkills = useCallback(
+    async (targetCwd?: string) => {
+      try {
+        const list = await api.listSkills({ cwd: targetCwd || activeSession?.cwd || cwd });
+        setSkills(list);
+      } catch {
+        // ignore offline
+      }
+    },
+    [activeSession?.cwd, cwd],
+  );
+
   const refreshTasks = useCallback(async () => {
     try {
       const list = await api.listTasks();
@@ -367,7 +380,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       api.systemMemory(),
       api.listServices(),
       api.listCLIs(),
-      api.listSkills(),
+      api.listSkills({ cwd }),
       api.listProviders(),
       api.getRouting(),
       api.listTasks(),
@@ -388,6 +401,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (routRes.status === 'fulfilled') setRouting(routRes.value);
     if (taskRes.status === 'fulfilled') setTasks(taskRes.value);
   }, [loadSessionDetail]);
+
+  useEffect(() => {
+    void refreshSkills(activeSession?.cwd || cwd);
+  }, [activeSession?.cwd, cwd, refreshSkills]);
 
   useEffect(() => {
     void refreshAll();
@@ -1026,6 +1043,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshAll,
         refreshSessions,
         refreshServicesAndMemory,
+        refreshSkills,
         refreshTasks,
         refreshSessionFiles,
         selectSession,

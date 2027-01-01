@@ -3,9 +3,12 @@ import {
   BookOpen,
   Brain,
   FileDiff,
+  Link2,
   ListTodo,
   Package,
+  Plus,
   RefreshCw,
+  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -13,6 +16,7 @@ import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import type { KBCitation, MemoryDTO } from '../lib/types';
 import { ArtifactPreview } from './ArtifactPreview';
+import { MountSkillModal } from './MountSkillModal';
 import { WorkspaceFilesPanel } from './WorkspaceFilesPanel';
 
 export const InspectorPanel: React.FC = () => {
@@ -24,17 +28,21 @@ export const InspectorPanel: React.FC = () => {
     artifacts,
     sessionFiles,
     tasks,
+    skills,
     refreshTasks,
     activeSession,
     messages,
     streamTurn,
     cwd,
     setPage,
+    injectToChat,
     pushToast,
   } = useApp();
 
   const [contextMemories, setContextMemories] = useState<MemoryDTO[]>([]);
   const [loadingMemories, setLoadingMemories] = useState(false);
+  const [mountModalOpen, setMountModalOpen] = useState(false);
+  const workspaceSkills = useMemo(() => skills.filter((s) => s.in_workspace), [skills]);
 
   const loadMemories = async () => {
     setLoadingMemories(true);
@@ -231,6 +239,62 @@ export const InspectorPanel: React.FC = () => {
               </div>
             </div>
 
+            {/* Workspace Skills (Codex .agents/skills standard) */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
+                  <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+                  Workspace Skills ({workspaceSkills.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMountModalOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ml-accent-soft hover:opacity-90"
+                >
+                  <Plus className="h-3 w-3" />
+                  Mount Skill
+                </button>
+              </div>
+              {workspaceSkills.length === 0 ? (
+                <div className="rounded-xl border border-dashed p-3 text-[11px] opacity-70 ml-subtle space-y-2">
+                  <div>
+                    No skills in this project workspace yet. Mount skills from the library into{' '}
+                    <code className="font-mono">.agents/skills/</code>.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMountModalOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white"
+                    style={{ background: 'var(--ml-user-bubble)' }}
+                  >
+                    <Link2 className="h-3 w-3" />
+                    Browse Skill Library
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {workspaceSkills.map((sk) => (
+                    <div
+                      key={sk.name}
+                      className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs ml-subtle"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => injectToChat(`@skill:${sk.name} `)}
+                        className="truncate text-left font-mono text-[11px] font-medium hover:underline"
+                        title={sk.description}
+                      >
+                        {sk.name}
+                      </button>
+                      <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-emerald-500">
+                        {sk.mount_type || 'local'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div>
               <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
                 <BookOpen className="h-3.5 w-3.5 text-indigo-500" />
@@ -301,6 +365,7 @@ export const InspectorPanel: React.FC = () => {
           </div>
         )}
       </div>
+      <MountSkillModal open={mountModalOpen} onClose={() => setMountModalOpen(false)} />
     </aside>
   );
 };

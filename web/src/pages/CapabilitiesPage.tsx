@@ -46,6 +46,8 @@ export const CapabilitiesPage: React.FC = () => {
     clis,
     skills,
     refreshServicesAndMemory,
+    refreshSkills,
+    refreshSessionFiles,
     refreshAll,
     refreshTasks,
     injectToChat,
@@ -79,7 +81,35 @@ export const CapabilitiesPage: React.FC = () => {
   // Skill filters
   const [skillQuery, setSkillQuery] = useState('');
   const [skillCategory, setSkillCategory] = useState('all');
-  const [skillFilterMode, setSkillFilterMode] = useState<'all' | 'ready' | 'offline'>('all');
+  const [skillFilterMode, setSkillFilterMode] = useState<'all' | 'workspace' | 'library' | 'ready' | 'offline'>('all');
+
+  const handleMountSkill = async (skillName: string, mode: 'symlink' | 'copy' = 'symlink') => {
+    setBusyAction(`mount_${skillName}`);
+    try {
+      await api.mountSkill(skillName, cwd, mode);
+      await refreshSkills(cwd);
+      void refreshSessionFiles();
+      pushToast('success', `Mounted "${skillName}" to ${cwd.split('/').pop()}/.agents/skills (${mode})`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : `Mount ${skillName} failed`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleUnmountSkill = async (skillName: string) => {
+    setBusyAction(`unmount_${skillName}`);
+    try {
+      await api.unmountSkill(skillName, cwd);
+      await refreshSkills(cwd);
+      void refreshSessionFiles();
+      pushToast('info', `Unmounted "${skillName}" from workspace`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : `Unmount ${skillName} failed`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const loadStudios = async () => {
     try {
@@ -227,6 +257,8 @@ export const CapabilitiesPage: React.FC = () => {
     const q = skillQuery.trim().toLowerCase();
     return skills.filter((s) => {
       if (skillCategory !== 'all' && s.category !== skillCategory) return false;
+      if (skillFilterMode === 'workspace' && !s.in_workspace) return false;
+      if (skillFilterMode === 'library' && s.in_workspace) return false;
       if (skillFilterMode === 'ready' && !s.ready) return false;
       if (skillFilterMode === 'offline' && s.required_env.length > 0) return false;
       if (!q) return true;
@@ -709,7 +741,9 @@ export const CapabilitiesPage: React.FC = () => {
                 onChange={(e) => setSkillFilterMode(e.target.value as typeof skillFilterMode)}
                 className="rounded-xl border bg-white px-2.5 py-1.5 text-xs outline-none dark:bg-[#10141e]"
               >
-                <option value="all">All Status</option>
+                <option value="all">All Skills</option>
+                <option value="workspace">In Workspace (.agents/skills)</option>
+                <option value="library">Library (Not in Workspace)</option>
                 <option value="ready">Ready Only</option>
                 <option value="offline">Offline Only (No API Key)</option>
               </select>
@@ -733,8 +767,13 @@ export const CapabilitiesPage: React.FC = () => {
                           {sk.category || 'general'}
                         </span>
                         <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono dark:bg-slate-800">
-                          {sk.source}
+                          {sk.source_dir || sk.source}
                         </span>
+                        {sk.in_workspace && (
+                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono font-semibold text-emerald-600 dark:text-emerald-300">
+                            {sk.mounted_in_workspace ? `Mounted (${sk.mount_type})` : 'In Workspace'}
+                          </span>
+                        )}
                         {sk.required_venv && (
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono dark:bg-slate-800">
                             {sk.required_venv}
@@ -777,6 +816,25 @@ export const CapabilitiesPage: React.FC = () => {
                   >
                     Use in Chat
                   </button>
+                  {!sk.in_workspace ? (
+                    <button
+                      disabled={busyAction === `mount_${sk.name}`}
+                      onClick={() => void handleMountSkill(sk.name, 'symlink')}
+                      title={`Mount into ${cwd}/.agents/skills/${sk.name} (Codex standard symlink)`}
+                      className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-600 hover:bg-emerald-500/20 dark:text-emerald-300 disabled:opacity-45"
+                    >
+                      {busyAction === `mount_${sk.name}` ? 'Mounting...' : 'Mount to Project'}
+                    </button>
+                  ) : sk.mounted_in_workspace ? (
+                    <button
+                      disabled={busyAction === `unmount_${sk.name}`}
+                      onClick={() => void handleUnmountSkill(sk.name)}
+                      title={`Remove mount from ${cwd}/.agents/skills/${sk.name}`}
+                      className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-500 hover:bg-rose-500/20 disabled:opacity-45"
+                    >
+                      Unmount
+                    </button>
+                  ) : null}
                   {sk.examples.length > 0 && (
                     <button
                       onClick={() => injectToChat(`@skill:${sk.name} ${sk.examples[0]}`)}

@@ -545,6 +545,106 @@ def test_deep_mind_clis_studios_and_skills_deduplicated(
     assert len(skills) == len(by_name)
 
 
+def test_codex_standard_skill_priority_mount_unmount_and_prompt(
+    tmp_path: Path,
+    moonlight_paths: MoonlightPaths,
+) -> None:
+    """Verify Codex workspace-first priority, .agents/skills mounting/unmounting, and progressive disclosure prompt."""
+    from fastapi.testclient import TestClient
+
+    from moonlight.daemon.app import create_app
+
+    rc_root = _build_fixture_research_cli(tmp_path)
+    project_root = tmp_path / "my_project"
+    (project_root / ".git").mkdir(parents=True)
+    sub_dir = project_root / "packages" / "api"
+    sub_dir.mkdir(parents=True)
+
+    # Global user skill in ~/.moonlight/skills
+    _write_skill(
+        moonlight_paths.skills_dir,
+        "shared-skill",
+        name="shared-skill",
+        description="Global version of shared skill",
+    )
+    # Project workspace override in .agents/skills (Codex standard) -> must beat user global!
+    _write_skill(
+        project_root / ".agents" / "skills",
+        "shared-skill",
+        name="shared-skill",
+        description="Project .agents override of shared skill",
+    )
+
+    cfg = MoonlightConfig(research_cli_root=rc_root, outputs_root=rc_root / "outputs")
+    scanner = SkillsScanner(
+        config=cfg,
+        paths=moonlight_paths,
+        repo_root=tmp_path / "empty_repo",
+        research_cli_root=rc_root,
+        include_host_global_skills=False,
+    )
+
+    # Scanning from nested subdir walks up to git root and finds .agents/skills with workspace priority
+    skills = scanner.scan(cwd=sub_dir)
+    by_name = {s.name: s for s in skills}
+    assert by_name["shared-skill"].source == "workspace"
+    assert by_name["shared-skill"].in_workspace is True
+    assert "Project .agents override" in by_name["shared-skill"].description
+    assert by_name["local-image-generator"].in_workspace is False
+
+    # Progressive disclosure system prompt includes both workspace and library sections
+    prompt_block = scanner.build_skills_system_prompt(cwd=project_root)
+    assert "<available_skills>" in prompt_block
+    assert "Workspace Skills (active in current project):" in prompt_block
+    assert "shared-skill" in prompt_block
+    assert "local-image-generator" in prompt_block
+
+    # Mount & unmount via Daemon REST API
+    app = create_app(config=cfg, paths=moonlight_paths, manage_lifecycle=False, start_idle_reaper=False)
+    app.state.daemon.skills_scanner = scanner
+    with TestClient(app) as tc:
+        # 1. Mount library skill into <project_root>/.agents/skills/local-image-generator via symlink
+        m_resp = tc.post(
+            "/api/v1/skills/mount",
+            json={"skill_name": "local-image-generator", "cwd": str(project_root), "mode": "symlink"},
+        )
+        assert m_resp.status_code == 200
+        m_data = m_resp.json()
+        assert m_data["ok"] is True
+        mounted_path = project_root / ".agents" / "skills" / "local-image-generator"
+        assert mounted_path.is_symlink()
+        assert m_data["skill"]["in_workspace"] is True
+        assert m_data["skill"]["mounted_in_workspace"] is True
+        assert m_data["skill"]["mount_type"] == "symlink"
+
+        # GET /api/v1/skills?cwd=...&workspace_only=true reflects newly mounted skill
+        ws_list = tc.get(
+            "/api/v1/skills",
+            params={"cwd": str(project_root), "workspace_only": "true"},
+        ).json()
+        ws_names = {s["name"] for s in ws_list}
+        assert "local-image-generator" in ws_names
+        assert "shared-skill" in ws_names
+
+        # 2. Unmount removes symlink cleanly without touching library source
+        u_resp = tc.post(
+            "/api/v1/skills/unmount",
+            json={"skill_name": "local-image-generator", "cwd": str(project_root)},
+        )
+        assert u_resp.status_code == 200
+        assert not mounted_path.exists()
+        assert (rc_root / "skills" / "local-image-generator" / "SKILL.md").is_file()
+
+        # 3. Copy mode creates a real standalone directory copy
+        c_resp = tc.post(
+            "/api/v1/skills/mount",
+            json={"skill_name": "local-image-generator", "cwd": str(project_root), "mode": "copy"},
+        )
+        assert c_resp.status_code == 200
+        assert mounted_path.is_dir() and not mounted_path.is_symlink()
+        assert c_resp.json()["skill"]["mount_type"] == "copy"
+
+
 # ---------------------------------------------------------------------------
 # 3. CapabilityTester Tests (Quick Check, Smoke Test, Full Live Test)
 # ---------------------------------------------------------------------------

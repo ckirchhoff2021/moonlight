@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -20,8 +21,18 @@ from moonlight.config import (
     resolve_env_map,
 )
 
-SkillSource = Literal["moonlight", "workspace", "research-cli", "deep-mind"]
+SkillSource = Literal[
+    "workspace",
+    "moonlight",
+    "agents",
+    "codex",
+    "user-global",
+    "research-cli",
+    "deep-mind",
+]
+SkillMountType = Literal["symlink", "copy", "local"]
 DEFAULT_DEEP_MIND_ROOT = Path("/Users/chenxiang/Downloads/Git/deep-mind")
+CODEX_MOUNT_SUBDIR = Path(".agents") / "skills"
 
 _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.MULTILINE)
@@ -442,6 +453,11 @@ class SkillDTO(BaseModel):
     required_checkpoints: list[str] = Field(default_factory=list)
     routing_hint: str = ""
     parent_group: str = ""
+    in_workspace: bool = False
+    mounted_in_workspace: bool = False
+    mount_type: SkillMountType | None = None
+    workspace_path: str | None = None
+    source_dir: str = ""
 
 
 class SkillInfo(BaseModel):
@@ -464,6 +480,11 @@ class SkillInfo(BaseModel):
     headings: list[str] = Field(default_factory=list)
     routing_hint: str = ""
     parent_group: str = ""
+    in_workspace: bool = False
+    mounted_in_workspace: bool = False
+    mount_type: SkillMountType | None = None
+    workspace_path: str | None = None
+    source_dir: str = ""
     frontmatter: dict[str, Any] = Field(default_factory=dict)
     content_md: str = ""
 
@@ -486,11 +507,23 @@ class SkillInfo(BaseModel):
             required_checkpoints=list(self.required_checkpoints),
             routing_hint=self.routing_hint,
             parent_group=self.parent_group,
+            in_workspace=self.in_workspace,
+            mounted_in_workspace=self.mounted_in_workspace,
+            mount_type=self.mount_type,
+            workspace_path=self.workspace_path,
+            source_dir=self.source_dir,
         )
 
 
 class SkillsScanner:
-    """Scans MOONLIGHT_HOME/skills, <repo>/skills, and RESEARCH_CLI_ROOT/skills read-only."""
+    """Codex-standard Skills scanner, progressive-disclosure builder, and workspace mounter.
+
+    Discovery priority (lowest -> highest, higher overrides lower on name collision):
+      1. External libraries: deep-mind -> research-cli/skills
+      2. User global: ~/.gemini/config/skills -> ~/.codex/skills -> ~/.agents/skills -> ~/.moonlight/skills
+      3. Project workspace (walking Git root -> cwd):
+         <dir>/skills -> <dir>/.codex/skills -> <dir>/.agents/skills -> <dir>/.moonlight/skills
+    """
 
     def __init__(
         self,
@@ -500,6 +533,7 @@ class SkillsScanner:
         repo_root: Path | None = None,
         research_cli_root: Path | None = None,
         deep_mind_root: Path | None = None,
+        include_host_global_skills: bool | None = None,
     ) -> None:
         self.paths = paths or MoonlightPaths.from_env()
         self.config = config or load_config(paths=self.paths, readonly=True)
@@ -509,14 +543,17 @@ class SkillsScanner:
             or self.config.research_cli_root
             or Path(os.environ.get("RESEARCH_CLI_ROOT", str(DEFAULT_RESEARCH_CLI_ROOT))).expanduser()
         )
+        is_default_host = (
+            self.research_cli_root.expanduser().resolve()
+            == DEFAULT_RESEARCH_CLI_ROOT.expanduser().resolve()
+        )
         if deep_mind_root is not None:
             self.deep_mind_root: Path | None = deep_mind_root.expanduser()
         else:
-            is_default_host = (
-                self.research_cli_root.expanduser().resolve()
-                == DEFAULT_RESEARCH_CLI_ROOT.expanduser().resolve()
-            )
             self.deep_mind_root = DEFAULT_DEEP_MIND_ROOT if is_default_host else None
+        self.include_host_global_skills = (
+            include_host_global_skills if include_host_global_skills is not None else is_default_host
+        )
 
     def _discover_deep_mind_skill_files(self) -> list[tuple[Path, str]]:
         """Discover unique SKILL.md files under deep-mind (media-cli, multi-agents/skills, etc.)."""
@@ -540,13 +577,53 @@ class SkillsScanner:
                     found.append((skill_md, "deep-mind"))
         return found
 
-    def _skill_roots(self) -> list[tuple[SkillSource, Path]]:
-        """Ordered lowest-to-highest override priority."""
-        return [
-            ("research-cli", self.research_cli_root / "skills"),
-            ("workspace", self.repo_root / "skills"),
-            ("moonlight", self.paths.skills_dir),
+    @staticmethod
+    def _workspace_chain_to_git_root(workspace_cwd: Path) -> list[Path]:
+        """Return directories from Git repo root down to `workspace_cwd` (lowest -> highest priority)."""
+        resolved = workspace_cwd.expanduser().resolve()
+        if not resolved.is_dir():
+            return []
+        chain: list[Path] = [resolved]
+        cur = resolved
+        for _ in range(8):
+            if (cur / ".git").exists():
+                break
+            parent = cur.parent
+            if parent == cur:
+                return [resolved]
+            cur = parent
+            chain.append(cur)
+        chain.reverse()
+        return chain
+
+    def _skill_roots(self, *, cwd: Path | None = None) -> list[tuple[SkillSource, Path, str]]:
+        """Ordered lowest-to-highest override priority (Codex standard: workspace beats user global)."""
+        roots: list[tuple[SkillSource, Path, str]] = [
+            ("research-cli", self.research_cli_root / "skills", "research-cli/skills"),
         ]
+
+        if self.include_host_global_skills:
+            home = Path.home()
+            roots.extend(
+                [
+                    ("user-global", home / ".gemini" / "config" / "skills", "~/.gemini/config/skills"),
+                    ("codex", home / ".codex" / "skills", "~/.codex/skills"),
+                    ("agents", home / ".agents" / "skills", "~/.agents/skills"),
+                ]
+            )
+        roots.append(("moonlight", self.paths.skills_dir, "~/.moonlight/skills"))
+
+        target_cwd = cwd or self.repo_root
+        for ws_dir in self._workspace_chain_to_git_root(target_cwd):
+            roots.extend(
+                [
+                    ("workspace", ws_dir / "skills", "skills"),
+                    ("workspace", ws_dir / ".codex" / "skills", ".codex/skills"),
+                    ("workspace", ws_dir / ".agents" / "skills", ".agents/skills"),
+                    ("workspace", ws_dir / ".moonlight" / "skills", ".moonlight/skills"),
+                ]
+            )
+        return roots
 
     @staticmethod
     def _discover_skill_files(skills_root: Path) -> list[tuple[Path, str]]:
@@ -601,6 +678,8 @@ class SkillsScanner:
         source: SkillSource,
         parent_group: str,
         env_map: dict[str, str],
+        source_dir: str = "",
+        active_workspace_cwd: Path | None = None,
     ) -> SkillInfo:
         content_md = skill_md.read_text(encoding="utf-8", errors="replace")
         fm, body = _parse_frontmatter(content_md)
@@ -630,11 +709,32 @@ class SkillsScanner:
         )
         routing_hint = str(fm.get("routing_hint") or _KNOWN_SKILL_DEPS.get(name, {}).get("routing_hint") or "")
 
+        skill_dir = skill_md.parent
+        in_workspace = source == "workspace"
+        mounted_in_workspace = False
+        mount_type: SkillMountType | None = None
+        workspace_path: str | None = None
+
+        if in_workspace:
+            workspace_path = str(skill_dir)
+            if active_workspace_cwd is not None:
+                mount_root = active_workspace_cwd.expanduser().resolve() / CODEX_MOUNT_SUBDIR
+                try:
+                    if skill_dir.parent.resolve() == mount_root:
+                        mounted_in_workspace = True
+                        mount_type = "symlink" if skill_dir.is_symlink() else "copy"
+                    else:
+                        mount_type = "local"
+                except OSError:
+                    mount_type = "local"
+            else:
+                mount_type = "symlink" if skill_dir.is_symlink() else "local"
+
         return SkillInfo(
             name=name,
             category=category,
             source=source,
-            path=str(skill_md.parent),
+            path=str(skill_dir),
             description=description,
             when_to_trigger=when_to_trigger,
             required_venv=venvs[0] if venvs else None,
@@ -648,12 +748,18 @@ class SkillsScanner:
             headings=headings,
             routing_hint=routing_hint,
             parent_group=parent_group,
+            in_workspace=in_workspace,
+            mounted_in_workspace=mounted_in_workspace,
+            mount_type=mount_type,
+            workspace_path=workspace_path,
+            source_dir=source_dir or source,
             frontmatter=fm,
             content_md=content_md,
         )
 
-    def scan_info(self) -> list[SkillInfo]:
-        """Scan all skill roots and return deduplicated SkillInfo objects (higher-priority source wins)."""
+    def scan_info(self, *, cwd: Path | str | None = None) -> list[SkillInfo]:
+        """Scan all skill roots for `cwd` and return deduplicated SkillInfo objects (higher-priority source wins)."""
+        active_cwd = Path(cwd).expanduser() if cwd is not None else self.repo_root
         extra_env_keys = [
             key
             for deps in _KNOWN_SKILL_DEPS.values()
@@ -667,31 +773,37 @@ class SkillsScanner:
         )
 
         by_name: dict[str, SkillInfo] = {}
-        # Lowest priority: deep-mind standalone skills (automatically deduped by name)
         for skill_md, parent_group in self._discover_deep_mind_skill_files():
             info = self._parse_skill_file(
                 skill_md,
                 source="deep-mind",
                 parent_group=parent_group,
                 env_map=env_map,
+                source_dir="deep-mind",
+                active_workspace_cwd=active_cwd,
             )
             by_name[info.name] = info
 
-        for source, root in self._skill_roots():
+        for source, root, src_label in self._skill_roots(cwd=active_cwd):
             for skill_md, parent_group in self._discover_skill_files(root):
                 info = self._parse_skill_file(
                     skill_md,
                     source=source,
                     parent_group=parent_group,
                     env_map=env_map,
+                    source_dir=src_label,
+                    active_workspace_cwd=active_cwd,
                 )
                 by_name[info.name] = info
 
-        return sorted(by_name.values(), key=lambda s: (s.category, s.name.lower()))
+        return sorted(
+            by_name.values(),
+            key=lambda s: (0 if s.in_workspace else 1, s.category, s.name.lower()),
+        )
 
-    def scan(self, *, include_content: bool = False) -> list[SkillDTO]:
+    def scan(self, *, include_content: bool = False, cwd: Path | str | None = None) -> list[SkillDTO]:
         """Scan all skill roots and return SkillDTO cards."""
-        return [info.to_dto(include_content=include_content) for info in self.scan_info()]
+        return [info.to_dto(include_content=include_content) for info in self.scan_info(cwd=cwd)]
 
     def list_skills(
         self,
@@ -701,12 +813,16 @@ class SkillsScanner:
         category: str | None = None,
         source: SkillSource | None = None,
         ready_only: bool = False,
+        cwd: Path | str | None = None,
+        workspace_only: bool = False,
     ) -> list[SkillDTO]:
-        """Filter scanned skills by search query, category, source, or readiness."""
-        skills = self.scan(include_content=include_content)
+        """Filter scanned skills by search query, category, source, readiness, or workspace membership."""
+        skills = self.scan(include_content=include_content, cwd=cwd)
         q = query.strip().lower()
         filtered: list[SkillDTO] = []
         for s in skills:
+            if workspace_only and not s.in_workspace:
+                continue
             if category and s.category != category:
                 continue
             if source and s.source != source:
@@ -722,21 +838,175 @@ class SkillsScanner:
             filtered.append(s)
         return filtered
 
-    def get_skill(self, name: str, *, include_content: bool = True) -> SkillDTO | None:
+    def get_skill(
+        self,
+        name: str,
+        *,
+        include_content: bool = True,
+        cwd: Path | str | None = None,
+    ) -> SkillDTO | None:
         """Look up a single skill by exact or case-insensitive name."""
         target = name.strip().lower()
-        for info in self.scan_info():
+        for info in self.scan_info(cwd=cwd):
             if info.name.lower() == target:
                 return info.to_dto(include_content=include_content)
         return None
 
-    def get_skill_info(self, name: str) -> SkillInfo | None:
+    def get_skill_info(self, name: str, *, cwd: Path | str | None = None) -> SkillInfo | None:
         """Look up full SkillInfo by exact or case-insensitive name."""
         target = name.strip().lower()
-        for info in self.scan_info():
+        for info in self.scan_info(cwd=cwd):
             if info.name.lower() == target:
                 return info
         return None
+
+    def mount_skill_to_workspace(
+        self,
+        skill_name: str,
+        workspace_cwd: Path | str,
+        *,
+        mode: Literal["symlink", "copy"] = "symlink",
+    ) -> dict[str, Any]:
+        """Mount a skill from the library into Codex-standard `<workspace_cwd>/.agents/skills/<skill_name>`."""
+        clean_name = skill_name.strip()
+        if (
+            not clean_name
+            or "/" in clean_name
+            or "\\" in clean_name
+            or ".." in clean_name
+            or "\x00" in clean_name
+        ):
+            raise ValueError(f"Invalid skill name: {skill_name!r}")
+
+        ws_root = Path(workspace_cwd).expanduser().resolve()
+        if not ws_root.is_dir():
+            raise FileNotFoundError(f"Workspace directory not found: {workspace_cwd}")
+
+        skill = self.get_skill_info(clean_name, cwd=ws_root)
+        if skill is None:
+            raise KeyError(f"Skill not found in skill library: {clean_name}")
+
+        src_dir = Path(skill.path).expanduser().resolve()
+        if not src_dir.is_dir() or not (src_dir / "SKILL.md").is_file():
+            raise FileNotFoundError(f"Source skill directory invalid: {src_dir}")
+
+        mount_root = ws_root / CODEX_MOUNT_SUBDIR
+        mount_root.mkdir(parents=True, exist_ok=True)
+        dest = mount_root / clean_name
+
+        if dest.is_symlink():
+            if dest.resolve() == src_dir and mode == "symlink":
+                updated = self.get_skill(clean_name, include_content=False, cwd=ws_root)
+                return {
+                    "ok": True,
+                    "skill_name": clean_name,
+                    "mode": mode,
+                    "workspace_path": str(dest),
+                    "source_path": str(src_dir),
+                    "skill": updated.model_dump(mode="json") if updated else None,
+                }
+            dest.unlink()
+        elif dest.exists():
+            if dest.resolve() == src_dir:
+                updated = self.get_skill(clean_name, include_content=False, cwd=ws_root)
+                return {
+                    "ok": True,
+                    "skill_name": clean_name,
+                    "mode": "local",
+                    "workspace_path": str(dest),
+                    "source_path": str(src_dir),
+                    "skill": updated.model_dump(mode="json") if updated else None,
+                }
+            raise FileExistsError(
+                f"Skill '{clean_name}' already exists as a local directory at {dest}"
+            )
+
+        if mode == "symlink":
+            dest.symlink_to(src_dir, target_is_directory=True)
+        else:
+            shutil.copytree(src_dir, dest)
+
+        updated = self.get_skill(clean_name, include_content=False, cwd=ws_root)
+        return {
+            "ok": True,
+            "skill_name": clean_name,
+            "mode": mode,
+            "workspace_path": str(dest),
+            "source_path": str(src_dir),
+            "skill": updated.model_dump(mode="json") if updated else None,
+        }
+
+    def unmount_skill_from_workspace(
+        self,
+        skill_name: str,
+        workspace_cwd: Path | str,
+    ) -> dict[str, Any]:
+        """Remove a mounted skill from `<workspace_cwd>/.agents/skills/<skill_name>` without touching library sources."""
+        clean_name = skill_name.strip()
+        if (
+            not clean_name
+            or "/" in clean_name
+            or "\\" in clean_name
+            or ".." in clean_name
+            or "\x00" in clean_name
+        ):
+            raise ValueError(f"Invalid skill name: {skill_name!r}")
+
+        ws_root = Path(workspace_cwd).expanduser().resolve()
+        mount_root = ws_root / CODEX_MOUNT_SUBDIR
+        dest = mount_root / clean_name
+        if dest.parent != mount_root:
+            raise PermissionError("Target escapes workspace .agents/skills directory")
+
+        if dest.is_symlink():
+            dest.unlink()
+        elif dest.is_dir():
+            shutil.rmtree(dest)
+        else:
+            raise FileNotFoundError(f"Skill '{clean_name}' is not mounted in {mount_root}")
+
+        updated = self.get_skill(clean_name, include_content=False, cwd=ws_root)
+        return {
+            "ok": True,
+            "skill_name": clean_name,
+            "removed_path": str(dest),
+            "skill": updated.model_dump(mode="json") if updated else None,
+        }
+
+    def build_skills_system_prompt(
+        self,
+        *,
+        cwd: Path | str | None = None,
+        max_skills: int = 40,
+    ) -> str:
+        """Build a Codex/Antigravity progressive-disclosure `<available_skills>` index for System Prompt injection."""
+        infos = [s for s in self.scan_info(cwd=cwd) if s.ready][:max_skills]
+        if not infos:
+            return ""
+
+        workspace_skills = [s for s in infos if s.in_workspace]
+        library_skills = [s for s in infos if not s.in_workspace]
+
+        lines: list[str] = [
+            "<available_skills>",
+            (
+                "Follow progressive disclosure (Codex / Open Agent Skills standard): if a skill below fits the user's task, "
+                "call `load_skill(name=...)` or `read_file` on its SKILL.md before executing. "
+                "Workspace skills (`.agents/skills`, `.codex/skills`, `.moonlight/skills`, `skills/`) take highest priority."
+            ),
+        ]
+        if workspace_skills:
+            lines.append("\nWorkspace Skills (active in current project):")
+            for s in workspace_skills:
+                desc = " ".join(s.description.split())[:140]
+                lines.append(f"- {s.name} ({s.path}/SKILL.md): {desc}")
+        if library_skills:
+            lines.append("\nGlobal & Library Skills (available on demand):")
+            for s in library_skills:
+                desc = " ".join(s.description.split())[:120]
+                lines.append(f"- {s.name} [{s.source}] ({s.path}/SKILL.md): {desc}")
+        lines.append("</available_skills>")
+        return "\n".join(lines)
 
 
 def scan_skills(

@@ -30,6 +30,10 @@ class LoadSkillArgs(BaseModel):
         default=True,
         description="Include category, source, dependency readiness, and examples alongside SKILL.md.",
     )
+    cwd: str | None = Field(
+        default=None,
+        description="Optional active workspace directory to prioritize workspace & mounted skills.",
+    )
 
 
 class OpenStudioArgs(BaseModel):
@@ -63,13 +67,14 @@ def load_skill(
     skill_name: str,
     include_metadata: bool = True,
     *,
+    cwd: str | None = None,
     scanner: SkillsScanner | None = None,
 ) -> str:
     """Load full SKILL.md content and readiness metadata for a skill by name."""
     sc = scanner or SkillsScanner()
-    info = sc.get_skill_info(skill_name)
+    info = sc.get_skill_info(skill_name, cwd=cwd)
     if info is None:
-        available = [s.name for s in sc.scan(include_content=False)]
+        available = [s.name for s in sc.scan(include_content=False, cwd=cwd)]
         return _dumps(
             {
                 "ok": False,
@@ -268,10 +273,15 @@ def build_skills_web_tools(
     resolved_scanner = skills_scanner or SkillsScanner(config=resolved_config, paths=resolved_paths)
     resolved_studios = studios_manager or StudiosManager(config=resolved_config, paths=resolved_paths)
 
-    def _tool_load_skill(skill_name: str, include_metadata: bool = True) -> str:
+    def _tool_load_skill(
+        skill_name: str,
+        include_metadata: bool = True,
+        cwd: str | None = None,
+    ) -> str:
         return load_skill(
             skill_name=skill_name,
             include_metadata=include_metadata,
+            cwd=cwd,
             scanner=resolved_scanner,
         )
 

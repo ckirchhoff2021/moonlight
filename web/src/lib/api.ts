@@ -300,10 +300,30 @@ export const api = {
     }),
 
   // Skills & Studios & Testing
-  listSkills: async (): Promise<SkillDTO[]> => {
-    const data = await request<SkillDTO[] | { skills: SkillDTO[] }>('/api/v1/skills');
+  listSkills: async (opts?: { cwd?: string; workspaceOnly?: boolean }): Promise<SkillDTO[]> => {
+    const qs = new URLSearchParams();
+    if (opts?.cwd) qs.set('cwd', opts.cwd);
+    if (opts?.workspaceOnly) qs.set('workspace_only', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const data = await request<SkillDTO[] | { skills: SkillDTO[] }>(`/api/v1/skills${suffix}`);
     return unwrapArray(data, 'skills');
   },
+  mountSkill: (skillName: string, cwd: string, mode: 'symlink' | 'copy' = 'symlink') =>
+    request<{ ok: boolean; skill_name: string; mode: string; workspace_path: string; skill?: SkillDTO }>(
+      '/api/v1/skills/mount',
+      {
+        method: 'POST',
+        body: JSON.stringify({ skill_name: skillName, cwd, mode }),
+      },
+    ),
+  unmountSkill: (skillName: string, cwd: string) =>
+    request<{ ok: boolean; skill_name: string; removed_path: string; skill?: SkillDTO }>(
+      '/api/v1/skills/unmount',
+      {
+        method: 'POST',
+        body: JSON.stringify({ skill_name: skillName, cwd }),
+      },
+    ),
   listStudios: async (): Promise<StudioDTO[]> => {
     const data = await request<StudioDTO[] | { studios: StudioDTO[] }>('/api/v1/studios');
     return unwrapArray(data, 'studios');

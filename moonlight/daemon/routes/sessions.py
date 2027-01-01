@@ -460,14 +460,26 @@ async def _start_session_turn(
             )
             effective_user_msg = f"{effective_user_msg}\n\n[Attachments]\n{att_lines}"
 
+        session_cwd = Path(session.cwd).expanduser()
+        skills_prompt = state.skills_scanner.build_skills_system_prompt(cwd=session_cwd)
+        base_system_prompt = (
+            "You are Moonlight, a local AI agent platform for Apple Silicon.\n"
+            "Operate cleanly in the assigned workspace, verify edits with tests when relevant, "
+            "respect permission modes, and avoid exposing secrets."
+        )
+        full_system_prompt = (
+            f"{base_system_prompt}\n\n{skills_prompt}" if skills_prompt else base_system_prompt
+        )
+
         engine = state.get_engine(session.engine)
         ctx = TurnContext(
             session_id=session.id,
             turn_id=turn_id,
             user_message=effective_user_msg,
-            cwd=Path(session.cwd).expanduser(),
+            cwd=session_cwd,
             mode=effective_mode,  # type: ignore[arg-type]
             model_override=session.model_override,
+            system_prompt=full_system_prompt,
             history=history,
             session_allowlist=state.get_session_allowlist(session.id),
             attachments=list(req.attachments),
