@@ -24,6 +24,8 @@
 - **按 Session 隔离的项目工作区与右侧文件预览**：
   - 点击 **`+ New`**（或 `Cmd + N`）可在启动会话时直接通过 macOS 原生弹窗或内置目录浏览器指定项目目录。
   - 右侧 **`Inspector → Files`** 默认展示当前 Session 的完整项目文件树（`Explorer`）与 Git 变更（`Changes`），点击任意文件即可就地预览代码、Markdown、图片、音视频、PDF，支持全屏查看与 `@path` 一键引用到对话。
+- **类 Antigravity 工作流斜杠指令（`/goal` / `/teamwork` / `/plan` / `/grill-me` / `/boost` / `/review`）**：
+  - 输入框输入 `/` 或直接点击下方快捷标签即可触发，自动切换对应权限护栏（如 `/plan`、`/grill-me`、`/review` 单轮只读保护）与执行预算（如 `/goal`、`/teamwork` 自动提升轮次上限）。
 - **可插拔 Agent Runtime 与三档安全审批**：
   - 默认采用 `deepagents` 引擎（支持 LangGraph SQLite 持久化与人工审批中断），可一键切换轻量 `native` 异步引擎。
   - 三档权限模式：`plan`（只读规划）/ `accept-edits`（默认，文件读写放行，危险命令与收费外部 CLI 需审批）/ `auto`（全自动）。

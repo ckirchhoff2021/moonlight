@@ -18,6 +18,7 @@ from moonlight.cli.formatters import (
     format_tasks_table,
 )
 from moonlight.dispatch.adapters import CLIMention, parse_cli_mention
+from moonlight.runtime.slash_workflows import lookup_slash_workflow
 
 
 @dataclass
@@ -82,22 +83,32 @@ def handle_slash_command(
     if cmd.name == "help":
         out.print(
             Panel(
-                "/mode plan|accept-edits|auto\n"
-                "/model <provider/model|default>\n"
-                "/engine deepagents|native\n"
-                "/dispatch <cli> <prompt>\n"
-                "/skill <name> [prompt]\n"
-                "/service list|start|stop|preload|unload [id]\n"
-                "/kb <query>\n"
-                "/daily <entry>\n"
-                "/learn\n"
-                "/evolve reflect|skill <name>|rsi [project]|list\n"
-                "/compact | /clear | /quit\n"
+                "Workflow Slash Commands (Antigravity-style):\n"
+                "  /goal <objective>          Autonomous loop until all criteria are verified\n"
+                "  /teamwork <task>           Multi-agent role coordination & verification\n"
+                "  /plan <task>               Read-only structured implementation plan\n"
+                "  /grill-me <idea>           Read-only interactive design interview\n"
+                "  /boost <task>              Deep audit, design & adversarial verification\n"
+                "  /review [scope]            Read-only code & git diff review\n\n"
+                "Session & Platform Commands:\n"
+                "  /mode plan|accept-edits|auto\n"
+                "  /model <provider/model|default>\n"
+                "  /engine deepagents|native\n"
+                "  /dispatch <cli> <prompt>\n"
+                "  /skill <name> [prompt]\n"
+                "  /service list|start|stop|preload|unload [id]\n"
+                "  /kb <query>  |  /daily <entry>  |  /learn  |  /evolve\n"
+                "  /compact | /clear | /quit\n"
                 "Mention CLIs inline with @codex, @media-cli, @agy, @hermes, @mas, @obsidian",
                 title="Moonlight Interactive Commands",
             )
         )
         return True, None
+
+    wf = lookup_slash_workflow(cmd.name)
+    if wf is not None:
+        out.print(f"[cyan]Workflow activated:[/cyan] [bold]/{wf.name}[/bold] ({wf.badge})")
+        return True, line.strip()
 
     if cmd.name == "mode":
         if not cmd.args or cmd.args[0] not in {"plan", "accept-edits", "auto"}:

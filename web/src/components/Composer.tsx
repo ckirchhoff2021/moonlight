@@ -1,19 +1,26 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Compass,
   Cpu,
   FileText,
+  Flame,
   Paperclip,
+  SearchCheck,
   Send,
   Sparkles,
   Square,
+  Target,
   Terminal,
   UploadCloud,
+  Users,
   X,
+  Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import type { AttachmentRef, EngineKind, PermissionMode } from '../lib/types';
+import { SLASH_WORKFLOWS, matchSlashWorkflow } from '../lib/workflows';
 
 interface SuggestionItem {
   id: string;
@@ -21,7 +28,8 @@ interface SuggestionItem {
   description: string;
   insertText: string;
   executeImmediately?: () => Promise<void> | void;
-  kind: 'slash' | 'cli' | 'skill' | 'service' | 'file' | 'kb' | 'memory';
+  kind: 'workflow' | 'slash' | 'cli' | 'skill' | 'service' | 'file' | 'kb' | 'memory';
+  workflowName?: string;
 }
 
 export const Composer: React.FC = () => {
@@ -59,6 +67,14 @@ export const Composer: React.FC = () => {
 
   const slashCommands: SuggestionItem[] = useMemo(
     () => [
+      ...SLASH_WORKFLOWS.map<SuggestionItem>((wf) => ({
+        id: `wf_${wf.name}`,
+        label: `${wf.command} `,
+        description: `${wf.badge} — ${wf.description}`,
+        insertText: `${wf.command} `,
+        kind: 'workflow',
+        workflowName: wf.name,
+      })),
       {
         id: 'slash_mode_plan',
         label: '/mode plan',
@@ -247,12 +263,16 @@ export const Composer: React.FC = () => {
     return items;
   }, [clis, services, sessionFiles?.files, skills]);
 
+  const activeWorkflowMatch = useMemo(() => matchSlashWorkflow(composerDraft), [composerDraft]);
+
   const activeSuggestions = useMemo(() => {
     if (dismissedPopup) return [];
     const text = composerDraft;
     if (text.startsWith('/') && !text.includes('\n')) {
       const q = text.toLowerCase();
-      return slashCommands.filter((c) => c.label.toLowerCase().includes(q)).slice(0, 8);
+      return slashCommands
+        .filter((c) => c.label.toLowerCase().includes(q) || c.description.toLowerCase().includes(q))
+        .slice(0, 12);
     }
     const match = /(?:^|\s)(@[^\s]*)$/.exec(text);
     if (match) {
@@ -263,7 +283,7 @@ export const Composer: React.FC = () => {
   }, [composerDraft, dismissedPopup, mentionItems, slashCommands]);
 
   const applySuggestion = async (item: SuggestionItem) => {
-    if (item.kind === 'slash') {
+    if (item.kind === 'slash' || item.kind === 'workflow') {
       if (item.executeImmediately) {
         setComposerDraft('');
         setDismissedPopup(true);
@@ -539,8 +559,28 @@ export const Composer: React.FC = () => {
     }
   };
 
-  const iconForKind = (kind: SuggestionItem['kind']) => {
-    switch (kind) {
+  const iconForWorkflow = (name?: string) => {
+    switch (name) {
+      case 'goal':
+        return <Target className="h-3.5 w-3.5 text-emerald-500 shrink-0" />;
+      case 'teamwork':
+        return <Users className="h-3.5 w-3.5 text-violet-400 shrink-0" />;
+      case 'plan':
+        return <Compass className="h-3.5 w-3.5 text-sky-400 shrink-0" />;
+      case 'grill-me':
+        return <Flame className="h-3.5 w-3.5 text-amber-400 shrink-0" />;
+      case 'boost':
+        return <Zap className="h-3.5 w-3.5 text-fuchsia-400 shrink-0" />;
+      case 'review':
+        return <SearchCheck className="h-3.5 w-3.5 text-teal-400 shrink-0" />;
+      default:
+        return <Sparkles className="h-3.5 w-3.5 text-indigo-400 shrink-0" />;
+    }
+  };
+
+  const iconForKind = (item: SuggestionItem) => {
+    if (item.kind === 'workflow') return iconForWorkflow(item.workflowName);
+    switch (item.kind) {
       case 'cli':
         return <Terminal className="h-3.5 w-3.5 text-emerald-500" />;
       case 'skill':
@@ -553,6 +593,15 @@ export const Composer: React.FC = () => {
       default:
         return <FileText className="h-3.5 w-3.5 text-slate-400" />;
     }
+  };
+
+  const activateWorkflowChip = (command: string) => {
+    const trimmed = composerDraft.trim();
+    const existing = matchSlashWorkflow(trimmed);
+    const body = existing ? existing.body : trimmed;
+    setComposerDraft(body ? `${command} ${body}` : `${command} `);
+    setDismissedPopup(true);
+    textareaRef.current?.focus();
   };
 
   return (
@@ -581,9 +630,9 @@ export const Composer: React.FC = () => {
       <div className="relative w-full">
         {/* Autocomplete Popup */}
         {activeSuggestions.length > 0 && (
-          <div className="absolute bottom-full left-0 right-0 mb-2 z-30 max-h-64 overflow-y-auto rounded-xl border bg-white p-1.5 shadow-xl dark:bg-[#131823]">
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              {composerDraft.startsWith('/') ? 'Slash Commands' : 'References (@file / @cli / @skill / @service / @kb / @memory)'}
+          <div className="ml-card absolute bottom-full left-0 right-0 mb-2 z-30 max-h-72 overflow-y-auto rounded-xl border p-1.5 shadow-2xl">
+            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider opacity-55">
+              {composerDraft.startsWith('/') ? 'Workflows & Slash Commands' : 'References (@file / @cli / @skill / @service / @kb / @memory)'}
             </div>
             {activeSuggestions.map((item, idx) => (
               <button
@@ -594,18 +643,46 @@ export const Composer: React.FC = () => {
                 }}
                 className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
                   idx === selectedIdx
-                    ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-200'
-                    : 'hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                    ? 'ml-accent-soft'
+                    : 'hover:bg-black/5 dark:hover:bg-white/5'
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  {iconForKind(item.kind)}
+                  {iconForKind(item)}
                   <span className="font-mono font-semibold shrink-0">{item.label}</span>
-                  <span className="truncate text-[11px] text-slate-500 dark:text-slate-400">{item.description}</span>
+                  <span className="truncate text-[11px] opacity-65">{item.description}</span>
                 </div>
-                <span className="text-[10px] text-slate-400 shrink-0">Tab</span>
+                <span className="text-[10px] opacity-45 shrink-0">
+                  {item.kind === 'workflow' ? 'Workflow' : 'Tab'}
+                </span>
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Active Workflow Banner */}
+        {activeWorkflowMatch && (
+          <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs ml-subtle">
+            <div className="flex items-center gap-2 min-w-0">
+              {iconForWorkflow(activeWorkflowMatch.workflow.name)}
+              <span
+                className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold shrink-0 ${activeWorkflowMatch.workflow.colorClass}`}
+              >
+                {activeWorkflowMatch.workflow.command}
+              </span>
+              <span className="font-medium truncate">{activeWorkflowMatch.workflow.title}</span>
+              <span className="hidden sm:inline truncate text-[11px] opacity-60">
+                · {activeWorkflowMatch.workflow.hint}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setComposerDraft(activeWorkflowMatch.body)}
+              title="Clear workflow command"
+              className="rounded p-0.5 opacity-60 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
@@ -693,9 +770,28 @@ export const Composer: React.FC = () => {
           )}
         </div>
 
-        <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-slate-400">
-          <span>Enter to send • Shift+Enter for newline • Drag & drop attachments</span>
-          <span className="font-mono">/mode • /compact • /learn • /daily • @codex • @kb</span>
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] opacity-65">
+          <div className="flex flex-wrap items-center gap-1">
+            {SLASH_WORKFLOWS.map((wf) => {
+              const active = activeWorkflowMatch?.workflow.name === wf.name;
+              return (
+                <button
+                  key={wf.name}
+                  type="button"
+                  onClick={() => activateWorkflowChip(wf.command)}
+                  title={`${wf.title}: ${wf.description}`}
+                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] transition-all ${
+                    active
+                      ? wf.colorClass
+                      : 'border-transparent hover:border-current/20 hover:opacity-100 ml-subtle'
+                  }`}
+                >
+                  {wf.command}
+                </button>
+              );
+            })}
+          </div>
+          <span className="hidden md:inline">Enter to send • Shift+Enter newline • / commands • @ mentions</span>
         </div>
       </div>
     </div>

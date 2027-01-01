@@ -31,6 +31,7 @@ import {
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import type { ApprovalItem, ArtifactDTO, KBCitation, MessageDTO, ToolCallRecord } from '../lib/types';
+import { matchSlashWorkflow } from '../lib/workflows';
 import { ArtifactPreview, MermaidBlock } from './ArtifactPreview';
 import { DiffViewer } from './DiffViewer';
 
@@ -557,29 +558,29 @@ export const ChatStream: React.FC = () => {
         <div className="mt-6 grid max-w-2xl grid-cols-1 gap-2.5 sm:grid-cols-2 text-left">
           {[
             {
-              title: 'Inspect workspace',
-              prompt: 'Summarize the architecture of this workspace and check git status.',
+              title: '/plan — Architecture & Plan',
+              prompt: '/plan Inspect this workspace and draft a step-by-step plan for adding a new feature.',
             },
             {
-              title: 'Search Obsidian KB',
-              prompt: '@kb Search my research notes on RLVR / GRPO and summarize key insights.',
+              title: '/grill-me — Design Interview',
+              prompt: '/grill-me Stress-test my product design and ask high-leverage questions before coding.',
             },
             {
-              title: 'Dispatch external CLI',
-              prompt: '@codex Review recent changes in the repository and suggest tests.',
+              title: '/goal — Autonomous Execution',
+              prompt: '/goal Implement, test, and verify the next milestone end-to-end without stopping early.',
             },
             {
-              title: 'Local offline generation',
-              prompt: '@service:mflux-image Generate a clean architectural diagram illustration.',
+              title: '/teamwork — Multi-Agent Mode',
+              prompt: '/teamwork Split this project task into research, implementation, and verification roles.',
             },
           ].map((item) => (
             <button
               key={item.title}
               onClick={() => injectToChat(item.prompt)}
-              className="rounded-xl border bg-white p-3 hover:border-indigo-500/50 hover:bg-indigo-500/5 dark:bg-[#111520] transition-colors"
+              className="ml-card rounded-xl border p-3 hover:opacity-95 transition-opacity text-left"
             >
-              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">{item.title}</div>
-              <div className="mt-1 line-clamp-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="text-xs font-semibold">{item.title}</div>
+              <div className="mt-1 line-clamp-2 font-mono text-[11px] opacity-60">
                 {item.prompt}
               </div>
             </button>
@@ -608,11 +609,24 @@ export const ChatStream: React.FC = () => {
     }
 
     if (isUser) {
+      const wfMatch = matchSlashWorkflow(msg.content || '');
       return (
         <div key={msg.id} className="flex justify-end">
           <div className="flex max-w-[82%] items-start gap-2.5">
             <div className="ml-user-bubble rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm shadow-md">
-              <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+              {wfMatch ? (
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 rounded-md bg-white/15 px-2 py-0.5 font-mono text-[11px] font-semibold">
+                    <span>{wfMatch.workflow.command}</span>
+                    <span className="opacity-80 font-sans font-normal">· {wfMatch.workflow.badge}</span>
+                  </div>
+                  {wfMatch.body && (
+                    <div className="whitespace-pre-wrap leading-relaxed">{wfMatch.body}</div>
+                  )}
+                </div>
+              ) : (
+                <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+              )}
             </div>
             <div className="ml-accent-soft flex h-7 w-7 shrink-0 items-center justify-center rounded-full">
               <User className="h-3.5 w-3.5" />

@@ -33,6 +33,7 @@ from moonlight.events import EventType, MoonlightEvent
 from moonlight.runtime.approval import ApprovalFSM
 from moonlight.runtime.compact import compact_messages
 from moonlight.runtime.engine import ApprovalDecision, TurnContext
+from moonlight.runtime.slash_workflows import expand_slash_workflow, list_slash_workflows
 from moonlight.storage.db import ApprovalRecord, SessionRecord
 
 router = APIRouter()
@@ -436,13 +437,28 @@ async def _start_session_turn(
                 session = updated
 
         mention = state.cli_registry.parse_cli_mention(req.content)
-        effective_user_msg = req.content
+        expanded_workflow = expand_slash_workflow(
+            req.content,
+            current_mode=session.mode,  # type: ignore[arg-type]
+            default_max_turns=state.config.runtime.max_turns,
+        )
+        effective_user_msg = (
+            expanded_workflow.effective_prompt if expanded_workflow is not None else req.content
+        )
+        effective_mode = (
+            expanded_workflow.effective_mode if expanded_workflow is not None else session.mode
+        )
+        effective_max_turns = (
+            expanded_workflow.effective_max_turns
+            if expanded_workflow is not None
+            else state.config.runtime.max_turns
+        )
         if req.attachments:
             att_lines = "\n".join(
                 f"- {a.get('filename', 'file')}: {a.get('path', '')} ({a.get('mime_type', '')})"
                 for a in req.attachments
             )
-            effective_user_msg = f"{req.content}\n\n[Attachments]\n{att_lines}"
+            effective_user_msg = f"{effective_user_msg}\n\n[Attachments]\n{att_lines}"
 
         engine = state.get_engine(session.engine)
         ctx = TurnContext(
@@ -450,13 +466,13 @@ async def _start_session_turn(
             turn_id=turn_id,
             user_message=effective_user_msg,
             cwd=Path(session.cwd).expanduser(),
-            mode=session.mode,  # type: ignore[arg-type]
+            mode=effective_mode,  # type: ignore[arg-type]
             model_override=session.model_override,
             history=history,
             session_allowlist=state.get_session_allowlist(session.id),
             attachments=list(req.attachments),
             explicit_cli_readonly=bool(mention.readonly_hint) if mention else False,
-            max_turns=state.config.runtime.max_turns,
+            max_turns=effective_max_turns,
         )
 
         active_turn = ActiveSessionTurn(
@@ -588,6 +604,12 @@ async def _cancel_session_turn(
 # ------------------------------------------------------------------
 # REST Endpoints
 # ------------------------------------------------------------------
+
+
+@router.get("/api/v1/workflows/slash")
+async def get_slash_workflows() -> dict[str, Any]:
+    """List built-in Antigravity-style workflow slash commands."""
+    return {"workflows": list_slash_workflows()}
 
 
 @router.get("/api/v1/sessions")
