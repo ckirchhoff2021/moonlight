@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import subprocess
+import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -182,9 +183,38 @@ KNOWN_STUDIO_CATALOG: dict[str, StudioMetadata] = {
     ),
 }
 
+class ExternalStudioSpec(BaseModel):
+    """Configuration for a standalone Python HTTP studio outside research-cli/web."""
+
+    id: str
+    name: str
+    group: StudioGroup = "content-media"
+    default_port: int = 8915
+    description: str = ""
+    script_path: Path
+    working_dir: Path | None = None
+    python_bin: Path | None = None
+
+
+DEFAULT_EXTERNAL_STUDIOS: tuple[ExternalStudioSpec, ...] = (
+    ExternalStudioSpec(
+        id="aigc-content-show",
+        name="aigc-content-show · Multi-Source AIGC Gallery",
+        group="content-media",
+        default_port=8915,
+        description=(
+            "Local multi-source AIGC media & document gallery (images, videos, Markdown, HTML) "
+            "with live SSE directory sync and dynamic folder management."
+        ),
+        script_path=Path("/Users/chenxiang/Downloads/opus/_web/server.py"),
+        working_dir=Path("/Users/chenxiang/Downloads/opus/_web"),
+    ),
+)
+
 _STUDIO_DISPLAY_ORDER: tuple[str, ...] = (
     "media_lab",
     "ai_lab",
+    "aigc-content-show",
     "drama_studio",
     "image_studio",
     "podcast_studio",
@@ -214,6 +244,9 @@ class StudioSpec(BaseModel):
     description: str
     module: str
     entrypoint_path: str
+    launch_kind: Literal["uvicorn", "python_script"] = "uvicorn"
+    working_dir: str = ""
+    python_bin: str = ""
     port_reassigned_from: int | None = None
 
 
@@ -312,6 +345,7 @@ class StudiosManager:
         paths: MoonlightPaths | None = None,
         *,
         research_cli_root: Path | None = None,
+        external_studios: list[ExternalStudioSpec] | None = None,
         spawner: StudioSpawner | None = None,
         http_probe: StudioHttpProbe | None = None,
         poll_interval_sec: float = 0.2,
@@ -324,6 +358,15 @@ class StudiosManager:
             or self.config.research_cli_root
             or Path(os.environ.get("RESEARCH_CLI_ROOT", str(DEFAULT_RESEARCH_CLI_ROOT))).expanduser()
         )
+        if external_studios is not None:
+            self._external_studios: list[ExternalStudioSpec] = list(external_studios)
+        else:
+            # Automatically include host standalone studios when running against the host research-cli root
+            is_default_host_root = (
+                self.research_cli_root.expanduser().resolve()
+                == DEFAULT_RESEARCH_CLI_ROOT.expanduser().resolve()
+            )
+            self._external_studios = list(DEFAULT_EXTERNAL_STUDIOS) if is_default_host_root else []
         self._spawner = spawner or _default_spawner
         self._http_probe = http_probe or _default_http_probe
         self._poll_interval_sec = poll_interval_sec
@@ -345,10 +388,18 @@ class StudiosManager:
                 if resolved is not None:
                     discovered_raw[child.name] = resolved
 
+        external_by_id: dict[str, ExternalStudioSpec] = {}
+        for ext in self._external_studios:
+            script = ext.script_path.expanduser()
+            if script.is_file():
+                external_by_id[ext.id] = ext
+
+        all_discovered_ids = set(discovered_raw.keys()) | set(external_by_id.keys())
+
         # Order known studios first (preserving knowledge_studio before local_ai_hub so
         # knowledge_studio keeps 8909 and local_ai_hub is reassigned cleanly to 8914)
-        ordered_ids = [sid for sid in _STUDIO_DISPLAY_ORDER if sid in discovered_raw]
-        for sid in sorted(discovered_raw):
+        ordered_ids = [sid for sid in _STUDIO_DISPLAY_ORDER if sid in all_discovered_ids]
+        for sid in sorted(all_discovered_ids):
             if sid not in ordered_ids:
                 ordered_ids.append(sid)
 
@@ -357,31 +408,45 @@ class StudiosManager:
         specs: list[StudioSpec] = []
 
         for sid in ordered_ids:
-            module_path, entrypoint_path = discovered_raw[sid]
-            meta = KNOWN_STUDIO_CATALOG.get(sid)
-            if meta is not None:
-                desired_port = meta.default_port
-                name = meta.name
-                group = meta.group
-                description = meta.description
+            if sid in external_by_id:
+                ext = external_by_id[sid]
+                desired_port = ext.default_port
+                name = ext.name
+                group = ext.group
+                description = ext.description
+                module_path = ext.script_path.expanduser().name
+                entrypoint_path = ext.script_path.expanduser().resolve()
+                launch_kind: Literal["uvicorn", "python_script"] = "python_script"
+                working_dir = str((ext.working_dir or entrypoint_path.parent).expanduser().resolve())
+                python_bin = str(ext.python_bin.expanduser()) if ext.python_bin else sys.executable
             else:
-                desired_port = next_dynamic_port
-                name = sid.replace("_", " ").title()
-                group = "content-media"
-                description = f"Web Studio at web/{sid}"
+                module_path, entrypoint_path = discovered_raw[sid]
+                launch_kind = "uvicorn"
+                working_dir = str(self.research_cli_root)
+                python_bin = str(self.research_cli_root / ".venv" / "bin" / "python")
+                meta = KNOWN_STUDIO_CATALOG.get(sid)
+                if meta is not None:
+                    desired_port = meta.default_port
+                    name = meta.name
+                    group = meta.group
+                    description = meta.description
+                else:
+                    desired_port = next_dynamic_port
+                    name = sid.replace("_", " ").title()
+                    group = "content-media"
+                    description = f"Web Studio at web/{sid}"
 
             assigned_port = desired_port
             reassigned_from: int | None = None
             if assigned_port in used_ports:
                 reassigned_from = desired_port
-                candidate = max(8914, next_dynamic_port)
+                candidate = 8914
                 while candidate in used_ports:
                     candidate += 1
                 assigned_port = candidate
-                next_dynamic_port = candidate + 1
             used_ports.add(assigned_port)
-            if assigned_port >= next_dynamic_port:
-                next_dynamic_port = assigned_port + 1
+            while next_dynamic_port in used_ports:
+                next_dynamic_port += 1
 
             spec = StudioSpec(
                 id=sid,
@@ -392,6 +457,9 @@ class StudiosManager:
                 description=description,
                 module=module_path,
                 entrypoint_path=str(entrypoint_path),
+                launch_kind=launch_kind,
+                working_dir=working_dir,
+                python_bin=python_bin,
                 port_reassigned_from=reassigned_from,
             )
             specs.append(spec)
@@ -404,7 +472,7 @@ class StudiosManager:
 
         # Prune entries no longer present on disk (if stopped)
         for sid in list(self._entries.keys()):
-            if sid not in discovered_raw and self._entries[sid].status == "stopped":
+            if sid not in all_discovered_ids and self._entries[sid].status == "stopped":
                 self._entries.pop(sid, None)
 
         return specs
@@ -461,9 +529,19 @@ class StudiosManager:
         return entry.to_dto()
 
     def build_launch_command(self, studio_id: str) -> list[str]:
-        """Build the uvicorn launch argv using RESEARCH_CLI_ROOT/.venv/bin/python."""
+        """Build the launch argv for either a research-cli uvicorn studio or standalone Python script."""
         entry = self._get_entry(studio_id)
-        python_bin = self.research_cli_root / ".venv" / "bin" / "python"
+        if entry.spec.launch_kind == "python_script":
+            python_bin = entry.spec.python_bin or sys.executable
+            return [
+                str(python_bin),
+                entry.spec.entrypoint_path,
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(entry.spec.port),
+            ]
+        python_bin = entry.spec.python_bin or str(self.research_cli_root / ".venv" / "bin" / "python")
         return [
             str(python_bin),
             "-m",
@@ -514,12 +592,14 @@ class StudiosManager:
 
             env = os.environ.copy()
             env["PYTHONUNBUFFERED"] = "1"
-            existing_pp = env.get("PYTHONPATH", "")
-            rc_str = str(self.research_cli_root)
-            env["PYTHONPATH"] = f"{rc_str}{os.pathsep}{existing_pp}" if existing_pp else rc_str
+            work_dir = entry.spec.working_dir or str(self.research_cli_root)
+            if entry.spec.launch_kind == "uvicorn":
+                existing_pp = env.get("PYTHONPATH", "")
+                rc_str = str(self.research_cli_root)
+                env["PYTHONPATH"] = f"{rc_str}{os.pathsep}{existing_pp}" if existing_pp else rc_str
 
             try:
-                proc = self._spawner(cmd, rc_str, env, log_handle)
+                proc = self._spawner(cmd, work_dir, env, log_handle)
             except Exception as exc:
                 log_handle.close()
                 entry.status = "error"

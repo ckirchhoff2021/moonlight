@@ -388,7 +388,74 @@ def test_studios_manager_real_research_cli_readonly(moonlight_paths: MoonlightPa
     assert len(studios) >= 17
     assert by_id["knowledge_studio"].port == 8909
     assert by_id["local_ai_hub"].port == 8914
+    if Path("/Users/chenxiang/Downloads/opus/_web/server.py").is_file():
+        assert "aigc-content-show" in by_id
+        assert by_id["aigc-content-show"].port == 8915
     assert len({s.port for s in studios}) == len(studios)
+
+
+@pytest.mark.asyncio
+async def test_studios_manager_external_python_script_studio(
+    tmp_path: Path,
+    moonlight_paths: MoonlightPaths,
+) -> None:
+    from moonlight.capabilities.studios import ExternalStudioSpec
+
+    rc_root = _build_fixture_research_cli(tmp_path)
+    ext_dir = tmp_path / "opus" / "_web"
+    ext_dir.mkdir(parents=True)
+    ext_script = ext_dir / "server.py"
+    ext_script.write_text("# dummy server\n", encoding="utf-8")
+
+    cfg = MoonlightConfig(research_cli_root=rc_root)
+    spawned: list[tuple[list[str], str]] = []
+    probe_state = {"up": False}
+    dummy_proc = _DummyProc(pid=61234)
+
+    def fake_spawner(cmd: list[str], cwd: str, env: dict[str, str], log_handle: Any) -> _DummyProc:
+        spawned.append((cmd, cwd))
+        probe_state["up"] = True
+        return dummy_proc
+
+    async def fake_http_probe(url: str, timeout: float) -> tuple[int, dict[str, Any]]:
+        if probe_state["up"]:
+            return 200, {}
+        raise httpx.ConnectError("not up")
+
+    mgr = StudiosManager(
+        config=cfg,
+        paths=moonlight_paths,
+        research_cli_root=rc_root,
+        external_studios=[
+            ExternalStudioSpec(
+                id="aigc-content-show",
+                name="aigc-content-show · Multi-Source AIGC Gallery",
+                group="content-media",
+                default_port=8915,
+                description="Multi-source media gallery",
+                script_path=ext_script,
+                working_dir=ext_dir,
+            )
+        ],
+        spawner=fake_spawner,
+        http_probe=fake_http_probe,
+        poll_interval_sec=0.01,
+    )
+    by_id = {s.id: s for s in mgr.list_studios()}
+    assert "aigc-content-show" in by_id
+    assert by_id["aigc-content-show"].port == 8915
+
+    started = await mgr.start_studio("aigc-content-show")
+    assert started.status == "running"
+    assert started.url == "http://127.0.0.1:8915"
+    assert len(spawned) == 1
+    cmd, cwd = spawned[0]
+    assert cmd[1:] == [str(ext_script.resolve()), "--host", "127.0.0.1", "--port", "8915"]
+    assert cwd == str(ext_dir.resolve())
+
+    stopped = await mgr.stop_studio("aigc-content-show")
+    assert stopped.status == "stopped"
+    assert dummy_proc.terminated is True
 
 
 # ---------------------------------------------------------------------------
