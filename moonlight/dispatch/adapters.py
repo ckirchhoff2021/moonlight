@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any, Literal
@@ -43,6 +44,9 @@ class CLIAdapterSpec(BaseModel):
     examples: list[str] = Field(default_factory=list)
     mcp_cmd: list[str] | None = None
     env_passthrough: list[str] = Field(default_factory=list)
+    extra_env: dict[str, str] = Field(default_factory=dict)
+    fallback_python_module: str | None = None
+    fallback_source_dir: str | None = None
 
 
 class CLIMention(BaseModel):
@@ -65,6 +69,7 @@ class BuiltCommand(BaseModel):
     readonly: bool = False
     requires_approval: bool = True
     fallback_note: str = ""
+    extra_env: dict[str, str] = Field(default_factory=dict)
 
 
 class CLIProbeResult(BaseModel):
@@ -243,11 +248,67 @@ BUILTIN_ADAPTERS: tuple[CLIAdapterSpec, ...] = (
         ],
         mcp_cmd=None,
     ),
+    CLIAdapterSpec(
+        name="rsi",
+        aliases=["rsi-cli"],
+        binary="rsi",
+        candidate_paths=["~/.local/bin/rsi"],
+        category="self-evolution",
+        description=(
+            "Safety-guarded Recursive Self-Improvement (RSI) CLI with SQLite evolutionary archive, "
+            "Pareto frontier, Train/Val/Holdout anti-reward-hacking gates, and AST safety audits."
+        ),
+        capabilities_tags=["self-evolution", "pareto", "holdout-gate", "archive", "lineage"],
+        health_cmd=["rsi", "--version"],
+        version_cmd=["--version"],
+        dispatch_mode="cli_args",
+        default_args=[],
+        supports_streaming=True,
+        output_format="text",
+        requires_approval_in_accept_edits=True,
+        cost_warning="Running `rsi run` calls configured LLM optimizer APIs and modifies target solver files.",
+        examples=[
+            "@rsi status /path/to/rsi_project",
+            "@rsi lineage /path/to/rsi_project",
+            "@rsi demo",
+        ],
+        mcp_cmd=None,
+        fallback_python_module="rsi_cli",
+        fallback_source_dir="/Users/chenxiang/Downloads/Git/deep-mind/rsi-cli/src",
+    ),
+    CLIAdapterSpec(
+        name="harness-rl",
+        aliases=["agent-rl"],
+        binary="py.sh",
+        candidate_paths=["/Users/chenxiang/Downloads/Git/deep-mind/harness-rl/scripts/py.sh"],
+        category="rl-training",
+        description=(
+            "Apple Silicon 32GB low-concurrency Multi-Hop Search-Agent GRPO training & evaluation CLI "
+            "(HotpotQA + Qwen3.5-4B-OptiQ + Mini-Wiki FAISS)."
+        ),
+        capabilities_tags=["MLX", "GRPO", "QLoRA", "HotpotQA", "eval", "background-task"],
+        health_cmd=["py.sh", "-m", "agent_rl", "--help"],
+        version_cmd=["-m", "agent_rl", "--help"],
+        dispatch_mode="cli_args",
+        default_args=["-m", "agent_rl"],
+        supports_streaming=True,
+        output_format="text",
+        requires_approval_in_accept_edits=True,
+        cost_warning="Training (`train`) and evaluation (`eval`) use local MLX GPU and ~6-10 GB unified memory.",
+        examples=[
+            "@harness-rl compare runs/*.json",
+            "@harness-rl eval --mode b2",
+            "@harness-rl prepare",
+        ],
+        mcp_cmd=None,
+    ),
 )
 
 _MEDIA_READONLY_SUBCOMMANDS = frozenset(
     {"doctor", "capabilities", "list", "status", "help", "--help", "-h", "--version", "-V"}
 )
+_RSI_READONLY_SUBCOMMANDS = frozenset({"status", "lineage", "--version", "-V", "--help", "-h"})
+_HARNESS_RL_READONLY_SUBCOMMANDS = frozenset({"compare", "--help", "-h"})
 _OBSIDIAN_READONLY_SUBCOMMANDS = frozenset(
     {"version", "help", "search", "read", "list", "files", "folders", "tags", "links", "backlinks", "outline", "info"}
 )
@@ -388,6 +449,29 @@ class CLIRegistry:
                 return path
         return None
 
+    def _resolve_invocation_prefix(
+        self, spec: CLIAdapterSpec, *, binary_override: str | Path | None = None
+    ) -> tuple[str | None, list[str], dict[str, str]]:
+        """Return `(resolved_binary, argv_prefix, extra_env)` supporting standalone python-module fallbacks."""
+        extra_env = dict(spec.extra_env)
+        if binary_override is not None:
+            return str(binary_override), [str(binary_override)], extra_env
+
+        binary_path = self.discover_binary(spec)
+        if binary_path is not None:
+            return str(binary_path), [str(binary_path)], extra_env
+
+        if spec.fallback_python_module and spec.fallback_source_dir:
+            src_dir = Path(spec.fallback_source_dir).expanduser()
+            if src_dir.is_dir():
+                existing_pp = extra_env.get("PYTHONPATH") or os.environ.get("PYTHONPATH", "")
+                extra_env["PYTHONPATH"] = (
+                    f"{src_dir}{os.pathsep}{existing_pp}" if existing_pp else str(src_dir)
+                )
+                return sys.executable, [sys.executable, "-m", spec.fallback_python_module], extra_env
+
+        return None, [], extra_env
+
     def probe_cli(
         self,
         name_or_alias: str,
@@ -399,8 +483,8 @@ class CLIRegistry:
         if spec is None:
             raise KeyError(f"Unknown CLI adapter: {name_or_alias!r}")
 
-        binary_path = self.discover_binary(spec)
-        if binary_path is None:
+        resolved_bin, argv_prefix, extra_env = self._resolve_invocation_prefix(spec)
+        if resolved_bin is None:
             return CLIProbeResult(
                 name=spec.name,
                 aliases=spec.aliases,
@@ -423,13 +507,16 @@ class CLIRegistry:
         error_msg: str | None = None
 
         if probe_version:
-            cmd = [str(binary_path), *(spec.version_cmd or ["--version"])]
+            cmd = [*argv_prefix, *(spec.version_cmd or ["--version"])]
+            run_env = os.environ.copy()
+            run_env.update(extra_env)
             try:
                 proc = subprocess.run(
                     cmd,
                     capture_output=True,
                     text=True,
                     timeout=timeout_sec,
+                    env=run_env,
                     check=False,
                 )
                 raw = (proc.stdout or proc.stderr or "").strip()
@@ -446,11 +533,16 @@ class CLIRegistry:
                 available = False
                 error_msg = str(exc)
 
+        display_path = (
+            f"{resolved_bin} -m {spec.fallback_python_module}"
+            if len(argv_prefix) > 1 and spec.fallback_python_module
+            else resolved_bin
+        )
         return CLIProbeResult(
             name=spec.name,
             aliases=spec.aliases,
             binary=spec.binary,
-            resolved_path=str(binary_path),
+            resolved_path=display_path,
             available=available,
             version=version_str,
             category=spec.category,
@@ -506,6 +598,12 @@ class CLIRegistry:
         if spec.name == "codex":
             return first in _CODEX_READONLY_SUBCOMMANDS
 
+        if spec.name == "rsi":
+            return first in _RSI_READONLY_SUBCOMMANDS
+
+        if spec.name == "harness-rl":
+            return first in _HARNESS_RL_READONLY_SUBCOMMANDS
+
         return not spec.requires_approval_in_accept_edits
 
     def build_command(
@@ -524,11 +622,11 @@ class CLIRegistry:
         if spec is None:
             raise KeyError(f"Unknown CLI adapter: {name_or_alias!r}")
 
-        resolved_bin = (
-            str(binary_path)
-            if binary_path is not None
-            else str(self.discover_binary(spec) or spec.binary)
+        resolved_opt, argv_prefix, extra_env = self._resolve_invocation_prefix(
+            spec, binary_override=binary_path
         )
+        resolved_bin = resolved_opt or spec.binary
+        base_prefix = argv_prefix or [resolved_bin]
         readonly = self.classify_invocation_readonly(spec.name, prompt_or_args)
         extra = list(extra_args or [])
         fallback_note = ""
@@ -632,16 +730,16 @@ class CLIRegistry:
             )
 
         else:
-            # Generic / user-defined custom CLI in clis.toml
+            # Generic, python-module fallback, or user-defined custom CLI in clis.toml
             if isinstance(prompt_or_args, list):
                 tokens = [str(x) for x in prompt_or_args]
-                argv = [resolved_bin, *spec.default_args, *tokens, *extra]
+                argv = [*base_prefix, *spec.default_args, *tokens, *extra]
             else:
                 if spec.dispatch_mode == "cli_args":
                     tokens = _split_args_safe(prompt_or_args)
-                    argv = [resolved_bin, *spec.default_args, *tokens, *extra]
+                    argv = [*base_prefix, *spec.default_args, *tokens, *extra]
                 else:
-                    argv = [resolved_bin, *spec.default_args, prompt_or_args.strip(), *extra]
+                    argv = [*base_prefix, *spec.default_args, prompt_or_args.strip(), *extra]
 
         requires_approval = spec.requires_approval_in_accept_edits and not readonly
         return BuiltCommand(
@@ -652,6 +750,7 @@ class CLIRegistry:
             readonly=readonly,
             requires_approval=requires_approval,
             fallback_note=fallback_note,
+            extra_env=extra_env,
         )
 
 

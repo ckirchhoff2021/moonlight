@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -183,18 +184,35 @@ KNOWN_STUDIO_CATALOG: dict[str, StudioMetadata] = {
     ),
 }
 
+StudioLaunchKind = Literal["uvicorn", "python_script", "static_dir", "command"]
+
+
 class ExternalStudioSpec(BaseModel):
-    """Configuration for a standalone Python HTTP studio outside research-cli/web."""
+    """Configuration for a standalone Web Studio outside research-cli/web."""
 
     id: str
     name: str
     group: StudioGroup = "content-media"
     default_port: int = 8915
     description: str = ""
-    script_path: Path
+    launch_kind: StudioLaunchKind = "python_script"
+    script_path: Path | None = None
+    check_path: Path | None = None
+    uvicorn_module: str = ""
+    static_dir: Path | None = None
+    command_argv: list[str] = []
     working_dir: Path | None = None
     python_bin: Path | None = None
+    extra_env: dict[str, str] = {}
 
+    def exists_on_disk(self) -> bool:
+        target = self.check_path or self.script_path or self.static_dir or self.working_dir
+        if target is None:
+            return False
+        return target.expanduser().exists()
+
+
+DEFAULT_DEEP_MIND_ROOT = Path("/Users/chenxiang/Downloads/Git/deep-mind")
 
 DEFAULT_EXTERNAL_STUDIOS: tuple[ExternalStudioSpec, ...] = (
     ExternalStudioSpec(
@@ -206,8 +224,88 @@ DEFAULT_EXTERNAL_STUDIOS: tuple[ExternalStudioSpec, ...] = (
             "Local multi-source AIGC media & document gallery (images, videos, Markdown, HTML) "
             "with live SSE directory sync and dynamic folder management."
         ),
+        launch_kind="python_script",
         script_path=Path("/Users/chenxiang/Downloads/opus/_web/server.py"),
         working_dir=Path("/Users/chenxiang/Downloads/opus/_web"),
+    ),
+    ExternalStudioSpec(
+        id="deep-research-reader",
+        name="Deep Research Reader · AI 技术调研阅读器",
+        group="knowledge-ai",
+        default_port=8787,
+        description=(
+            "FastAPI AI reading studio for deep-mind/deep-research standalone HTML technical "
+            "reports, annotations, and Q&A."
+        ),
+        launch_kind="uvicorn",
+        uvicorn_module="reader.app:app",
+        check_path=DEFAULT_DEEP_MIND_ROOT / "deep-research" / "reader" / "app.py",
+        working_dir=DEFAULT_DEEP_MIND_ROOT / "deep-research",
+        python_bin=DEFAULT_RESEARCH_CLI_ROOT / ".venv" / "bin" / "python",
+    ),
+    ExternalStudioSpec(
+        id="multi-agents-hub",
+        name="Multi-Agents Hub · 多智能体协作与交叉验证台",
+        group="knowledge-ai",
+        default_port=8765,
+        description=(
+            "Web dashboard for deep-mind/multi-agents (MAS) supporting multi-agent debate, "
+            "evidence-first cross-verification, and dual runtimes."
+        ),
+        launch_kind="command",
+        command_argv=[
+            "bash",
+            str(DEFAULT_DEEP_MIND_ROOT / "multi-agents" / "run.sh"),
+            "serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "{port}",
+        ],
+        check_path=DEFAULT_DEEP_MIND_ROOT / "multi-agents" / "run.sh",
+        working_dir=DEFAULT_DEEP_MIND_ROOT / "multi-agents",
+    ),
+    ExternalStudioSpec(
+        id="games-3d-hub",
+        name="3D Games Hub · Three.js & WebGL 互动游戏中心",
+        group="3d-interactive",
+        default_port=8920,
+        description=(
+            "Unified WebGL / Three.js 3D games gateway from deep-mind/games (Windvale, "
+            "Wukong V3, AetherPeak, Cosmos Lab, Hyperdrift, Pinball, Bastion)."
+        ),
+        launch_kind="uvicorn",
+        uvicorn_module="server:app",
+        check_path=DEFAULT_DEEP_MIND_ROOT / "games" / "server.py",
+        working_dir=DEFAULT_DEEP_MIND_ROOT / "games",
+        python_bin=DEFAULT_RESEARCH_CLI_ROOT / ".venv" / "bin" / "python",
+    ),
+    ExternalStudioSpec(
+        id="rl-course-studio",
+        name="RL Interactive Course · 强化学习交互式实验课程",
+        group="science-learning",
+        default_port=8921,
+        description=(
+            "11-chapter Reinforcement Learning & LLM alignment (RLHF/DPO/GRPO) interactive "
+            "course with 10 real-time simulation labs (deep-mind/lessons/reinforcement)."
+        ),
+        launch_kind="static_dir",
+        static_dir=DEFAULT_DEEP_MIND_ROOT / "lessons" / "reinforcement" / "web" / "dist",
+        check_path=DEFAULT_DEEP_MIND_ROOT / "lessons" / "reinforcement" / "web" / "dist" / "index.html",
+        working_dir=DEFAULT_DEEP_MIND_ROOT / "lessons" / "reinforcement" / "web" / "dist",
+    ),
+    ExternalStudioSpec(
+        id="language-course-studio",
+        name="Language Course Studio · 语言互动课程平台",
+        group="science-learning",
+        default_port=3100,
+        description=(
+            "Next.js interactive language learning course from deep-mind/lessons/language-course."
+        ),
+        launch_kind="command",
+        command_argv=["npm", "run", "start", "--", "-H", "127.0.0.1", "-p", "{port}"],
+        check_path=DEFAULT_DEEP_MIND_ROOT / "lessons" / "language-course" / ".next",
+        working_dir=DEFAULT_DEEP_MIND_ROOT / "lessons" / "language-course",
     ),
 )
 
@@ -221,11 +319,16 @@ _STUDIO_DISPLAY_ORDER: tuple[str, ...] = (
     "picturebook_studio",
     "speech_studio",
     "voice_companion",
+    "deep-research-reader",
+    "multi-agents-hub",
     "knowledge_studio",
     "local_ai_hub",
+    "rl-course-studio",
+    "language-course-studio",
     "math_studio",
     "english_studio",
     "timeseries_studio",
+    "games-3d-hub",
     "threejs_studio",
     "gallery3d_studio",
     "billiards_studio",
@@ -244,9 +347,12 @@ class StudioSpec(BaseModel):
     description: str
     module: str
     entrypoint_path: str
-    launch_kind: Literal["uvicorn", "python_script"] = "uvicorn"
+    launch_kind: StudioLaunchKind = "uvicorn"
     working_dir: str = ""
     python_bin: str = ""
+    static_dir: str = ""
+    command_argv: list[str] = []
+    extra_env: dict[str, str] = {}
     port_reassigned_from: int | None = None
 
 
@@ -390,8 +496,7 @@ class StudiosManager:
 
         external_by_id: dict[str, ExternalStudioSpec] = {}
         for ext in self._external_studios:
-            script = ext.script_path.expanduser()
-            if script.is_file():
+            if ext.exists_on_disk() and ext.id not in discovered_raw:
                 external_by_id[ext.id] = ext
 
         all_discovered_ids = set(discovered_raw.keys()) | set(external_by_id.keys())
@@ -408,17 +513,24 @@ class StudiosManager:
         specs: list[StudioSpec] = []
 
         for sid in ordered_ids:
+            static_dir_str = ""
+            command_argv: list[str] = []
+            extra_env: dict[str, str] = {}
             if sid in external_by_id:
                 ext = external_by_id[sid]
                 desired_port = ext.default_port
                 name = ext.name
                 group = ext.group
                 description = ext.description
-                module_path = ext.script_path.expanduser().name
-                entrypoint_path = ext.script_path.expanduser().resolve()
-                launch_kind: Literal["uvicorn", "python_script"] = "python_script"
+                launch_kind: StudioLaunchKind = ext.launch_kind
+                entry_raw = ext.script_path or ext.check_path or ext.static_dir or ext.working_dir
+                entrypoint_path = entry_raw.expanduser().resolve() if entry_raw else Path(".")
+                module_path = ext.uvicorn_module or entrypoint_path.name
                 working_dir = str((ext.working_dir or entrypoint_path.parent).expanduser().resolve())
                 python_bin = str(ext.python_bin.expanduser()) if ext.python_bin else sys.executable
+                static_dir_str = str(ext.static_dir.expanduser().resolve()) if ext.static_dir else ""
+                command_argv = list(ext.command_argv)
+                extra_env = dict(ext.extra_env)
             else:
                 module_path, entrypoint_path = discovered_raw[sid]
                 launch_kind = "uvicorn"
@@ -460,6 +572,9 @@ class StudiosManager:
                 launch_kind=launch_kind,
                 working_dir=working_dir,
                 python_bin=python_bin,
+                static_dir=static_dir_str,
+                command_argv=command_argv,
+                extra_env=extra_env,
                 port_reassigned_from=reassigned_from,
             )
             specs.append(spec)
@@ -529,8 +644,9 @@ class StudiosManager:
         return entry.to_dto()
 
     def build_launch_command(self, studio_id: str) -> list[str]:
-        """Build the launch argv for either a research-cli uvicorn studio or standalone Python script."""
+        """Build the launch argv for uvicorn, python_script, static_dir, or custom command studios."""
         entry = self._get_entry(studio_id)
+        port_str = str(entry.spec.port)
         if entry.spec.launch_kind == "python_script":
             python_bin = entry.spec.python_bin or sys.executable
             return [
@@ -539,18 +655,41 @@ class StudiosManager:
                 "--host",
                 "127.0.0.1",
                 "--port",
-                str(entry.spec.port),
+                port_str,
             ]
+        if entry.spec.launch_kind == "static_dir":
+            python_bin = entry.spec.python_bin or sys.executable
+            serve_dir = entry.spec.static_dir or entry.spec.working_dir
+            return [
+                str(python_bin),
+                "-m",
+                "http.server",
+                port_str,
+                "--bind",
+                "127.0.0.1",
+                "--directory",
+                serve_dir,
+            ]
+        if entry.spec.launch_kind == "command":
+            argv = [arg.replace("{port}", port_str) for arg in entry.spec.command_argv]
+            if argv and argv[0] == "npm":
+                resolved_npm = shutil.which("npm") or "/opt/homebrew/bin/npm"
+                argv[0] = resolved_npm
+            return argv
+
         python_bin = entry.spec.python_bin or str(self.research_cli_root / ".venv" / "bin" / "python")
+        app_target = (
+            entry.spec.module if ":" in entry.spec.module else f"{entry.spec.module}:app"
+        )
         return [
             str(python_bin),
             "-m",
             "uvicorn",
-            f"{entry.spec.module}:app",
+            app_target,
             "--host",
             "127.0.0.1",
             "--port",
-            str(entry.spec.port),
+            port_str,
         ]
 
     async def probe_studio_http(self, studio_id: str, timeout: float = 1.5) -> bool:
@@ -595,8 +734,9 @@ class StudiosManager:
             work_dir = entry.spec.working_dir or str(self.research_cli_root)
             if entry.spec.launch_kind == "uvicorn":
                 existing_pp = env.get("PYTHONPATH", "")
-                rc_str = str(self.research_cli_root)
-                env["PYTHONPATH"] = f"{rc_str}{os.pathsep}{existing_pp}" if existing_pp else rc_str
+                env["PYTHONPATH"] = f"{work_dir}{os.pathsep}{existing_pp}" if existing_pp else work_dir
+            if entry.spec.extra_env:
+                env.update(entry.spec.extra_env)
 
             try:
                 proc = self._spawner(cmd, work_dir, env, log_handle)

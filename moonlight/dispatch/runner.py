@@ -283,6 +283,8 @@ class TaskRunner:
         env = os.environ.copy()
         resolved_env, _ = self.config.resolve_env_all(paths=self.paths)
         env.update(resolved_env)
+        if built.extra_env:
+            env.update(built.extra_env)
         if env_overrides:
             env.update(env_overrides)
 

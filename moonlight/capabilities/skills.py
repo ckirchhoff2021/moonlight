@@ -20,7 +20,8 @@ from moonlight.config import (
     resolve_env_map,
 )
 
-SkillSource = Literal["moonlight", "workspace", "research-cli"]
+SkillSource = Literal["moonlight", "workspace", "research-cli", "deep-mind"]
+DEFAULT_DEEP_MIND_ROOT = Path("/Users/chenxiang/Downloads/Git/deep-mind")
 
 _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.MULTILINE)
@@ -152,6 +153,20 @@ _KNOWN_SKILL_DEPS: dict[str, dict[str, Any]] = {
         "checkpoints": [],
         "envs": [],
         "routing_hint": "Trace-driven skill diagnostics, patching, and regression evaluation.",
+    },
+    "media-cli": {
+        "category": "image-video",
+        "venvs": [],
+        "checkpoints": [],
+        "envs": [],
+        "routing_hint": "Unified agent-first multimedia CLI & MCP workflow (image, video, audio, drama).",
+    },
+    "cross-verification": {
+        "category": "development",
+        "venvs": [],
+        "checkpoints": [],
+        "envs": [],
+        "routing_hint": "Evidence-first multi-agent cross-verification methodology from deep-mind/multi-agents.",
     },
     "architecture-design-doc": {
         "category": "research-reports",
@@ -484,6 +499,7 @@ class SkillsScanner:
         *,
         repo_root: Path | None = None,
         research_cli_root: Path | None = None,
+        deep_mind_root: Path | None = None,
     ) -> None:
         self.paths = paths or MoonlightPaths.from_env()
         self.config = config or load_config(paths=self.paths, readonly=True)
@@ -493,6 +509,36 @@ class SkillsScanner:
             or self.config.research_cli_root
             or Path(os.environ.get("RESEARCH_CLI_ROOT", str(DEFAULT_RESEARCH_CLI_ROOT))).expanduser()
         )
+        if deep_mind_root is not None:
+            self.deep_mind_root: Path | None = deep_mind_root.expanduser()
+        else:
+            is_default_host = (
+                self.research_cli_root.expanduser().resolve()
+                == DEFAULT_RESEARCH_CLI_ROOT.expanduser().resolve()
+            )
+            self.deep_mind_root = DEFAULT_DEEP_MIND_ROOT if is_default_host else None
+
+    def _discover_deep_mind_skill_files(self) -> list[tuple[Path, str]]:
+        """Discover unique SKILL.md files under deep-mind (media-cli, multi-agents/skills, etc.)."""
+        if self.deep_mind_root is None or not self.deep_mind_root.is_dir():
+            return []
+        found: list[tuple[Path, str]] = []
+        seen: set[Path] = set()
+        candidates = [
+            self.deep_mind_root / "media-cli" / "SKILL.md",
+            *(
+                p
+                for p in sorted((self.deep_mind_root / "multi-agents" / "skills").glob("*/SKILL.md"))
+                if (self.deep_mind_root / "multi-agents" / "skills").is_dir()
+            ),
+        ]
+        for skill_md in candidates:
+            if skill_md.is_file():
+                resolved = skill_md.resolve()
+                if resolved not in seen:
+                    seen.add(resolved)
+                    found.append((skill_md, "deep-mind"))
+        return found
 
     def _skill_roots(self) -> list[tuple[SkillSource, Path]]:
         """Ordered lowest-to-highest override priority."""
@@ -621,6 +667,16 @@ class SkillsScanner:
         )
 
         by_name: dict[str, SkillInfo] = {}
+        # Lowest priority: deep-mind standalone skills (automatically deduped by name)
+        for skill_md, parent_group in self._discover_deep_mind_skill_files():
+            info = self._parse_skill_file(
+                skill_md,
+                source="deep-mind",
+                parent_group=parent_group,
+                env_map=env_map,
+            )
+            by_name[info.name] = info
+
         for source, root in self._skill_roots():
             for skill_md, parent_group in self._discover_skill_files(root):
                 info = self._parse_skill_file(

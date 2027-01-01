@@ -458,6 +458,93 @@ async def test_studios_manager_external_python_script_studio(
     assert dummy_proc.terminated is True
 
 
+def test_deep_mind_clis_studios_and_skills_deduplicated(
+    tmp_path: Path,
+    moonlight_paths: MoonlightPaths,
+) -> None:
+    from moonlight.capabilities.studios import ExternalStudioSpec
+    from moonlight.dispatch.adapters import CLIRegistry
+
+    # 1. CLIs: rsi & harness-rl registered with aliases & read-only rules, no duplicate media-cli/mas
+    reg = CLIRegistry(paths=moonlight_paths, load_user_config=False)
+    names = [s.name for s in reg.list_adapters()]
+    assert len(names) == len(set(names))
+    assert "rsi" in names
+    assert "harness-rl" in names
+    assert reg.resolve_alias("rsi-cli") == "rsi"
+    assert reg.resolve_alias("agent-rl") == "harness-rl"
+    assert reg.classify_invocation_readonly("rsi", "status /tmp/proj") is True
+    assert reg.classify_invocation_readonly("rsi", "run /tmp/proj") is False
+    assert reg.classify_invocation_readonly("harness-rl", "compare a.json b.json") is True
+    assert reg.classify_invocation_readonly("harness-rl", "train") is False
+
+    # 2. Studios: static_dir and external uvicorn launch commands
+    rc_root = _build_fixture_research_cli(tmp_path)
+    rl_dist = tmp_path / "rl_dist"
+    rl_dist.mkdir()
+    (rl_dist / "index.html").write_text("<h1>RL</h1>", encoding="utf-8")
+    dr_dir = tmp_path / "deep_research"
+    (dr_dir / "reader").mkdir(parents=True)
+    (dr_dir / "reader" / "app.py").write_text("# app\n", encoding="utf-8")
+
+    cfg = MoonlightConfig(research_cli_root=rc_root)
+    mgr = StudiosManager(
+        config=cfg,
+        paths=moonlight_paths,
+        research_cli_root=rc_root,
+        external_studios=[
+            ExternalStudioSpec(
+                id="rl-course-studio",
+                name="RL Course",
+                group="science-learning",
+                default_port=8921,
+                launch_kind="static_dir",
+                static_dir=rl_dist,
+                check_path=rl_dist / "index.html",
+            ),
+            ExternalStudioSpec(
+                id="deep-research-reader",
+                name="Deep Research Reader",
+                group="knowledge-ai",
+                default_port=8787,
+                launch_kind="uvicorn",
+                uvicorn_module="reader.app:app",
+                check_path=dr_dir / "reader" / "app.py",
+                working_dir=dr_dir,
+            ),
+        ],
+    )
+    rl_cmd = mgr.build_launch_command("rl-course-studio")
+    assert "-m" in rl_cmd and "http.server" in rl_cmd and "8921" in rl_cmd
+    dr_cmd = mgr.build_launch_command("deep-research-reader")
+    assert "uvicorn" in dr_cmd and "reader.app:app" in dr_cmd and "8787" in dr_cmd
+
+    # 3. Skills: deep-mind skills discovered and deduplicated by higher-priority research-cli
+    dm_root = tmp_path / "deep-mind"
+    (dm_root / "media-cli").mkdir(parents=True)
+    (dm_root / "media-cli" / "SKILL.md").write_text(
+        "---\nname: media-cli\ndescription: Unified multimedia CLI\n---\n# media-cli\n",
+        encoding="utf-8",
+    )
+    (dm_root / "multi-agents" / "skills" / "cross-verification").mkdir(parents=True)
+    (dm_root / "multi-agents" / "skills" / "cross-verification" / "SKILL.md").write_text(
+        "---\nname: cross-verification\ndescription: Evidence-first verification\n---\n# CV\n",
+        encoding="utf-8",
+    )
+    scanner = SkillsScanner(
+        config=cfg,
+        paths=moonlight_paths,
+        repo_root=tmp_path / "empty_repo",
+        research_cli_root=rc_root,
+        deep_mind_root=dm_root,
+    )
+    skills = scanner.scan()
+    by_name = {s.name: s for s in skills}
+    assert by_name["media-cli"].source == "deep-mind"
+    assert by_name["cross-verification"].source == "deep-mind"
+    assert len(skills) == len(by_name)
+
+
 # ---------------------------------------------------------------------------
 # 3. CapabilityTester Tests (Quick Check, Smoke Test, Full Live Test)
 # ---------------------------------------------------------------------------
