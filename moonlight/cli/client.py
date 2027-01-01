@@ -179,8 +179,10 @@ class DaemonClient:
                     "--port",
                     str(self.port),
                 ],
+                stdin=subprocess.DEVNULL,
                 stdout=log_fh,
                 stderr=subprocess.STDOUT,
+                close_fds=True,
                 start_new_session=True,
                 env=os.environ.copy(),
             )

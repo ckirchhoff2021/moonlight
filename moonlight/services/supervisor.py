@@ -125,9 +125,11 @@ def _default_spawner(
         cmd,
         cwd=cwd,
         env=env,
+        stdin=subprocess.DEVNULL,
         stdout=log_handle,
         stderr=subprocess.STDOUT,
         text=True,
+        close_fds=True,
         start_new_session=True,
     )
 
@@ -469,8 +471,15 @@ class ServiceSupervisor:
                 entry.pid = None
                 entry.loaded = False
                 entry.status = "error"
-                entry.error = f"Service {service_id} exited during startup (code {rc})"
                 self._close_log_handle(entry)
+                tail_hint = self.get_logs(service_id, tail=6).strip()
+                if tail_hint:
+                    last_lines = " | ".join(
+                        ln.strip() for ln in tail_hint.splitlines()[-3:] if ln.strip()
+                    )
+                    entry.error = f"Service {service_id} exited during startup (code {rc}): {last_lines}"
+                else:
+                    entry.error = f"Service {service_id} exited during startup (code {rc})"
                 await self._emit_status(entry, reason="startup_exit")
                 raise RuntimeError(entry.error)
 

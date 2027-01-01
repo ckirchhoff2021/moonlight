@@ -268,9 +268,11 @@ def _default_spawner(
         cmd,
         cwd=cwd,
         env=env,
+        stdin=subprocess.DEVNULL,
         stdout=log_handle,
         stderr=subprocess.STDOUT,
         text=True,
+        close_fds=True,
         start_new_session=True,
     )
 
