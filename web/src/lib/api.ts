@@ -25,6 +25,7 @@ import type {
   SendMessageReq,
   SendMessageResp,
   ServiceDTO,
+  SessionContextStats,
   SessionDTO,
   SessionDetailResp,
   SessionFilesResp,
@@ -34,6 +35,7 @@ import type {
   TaskDTO,
   TraceDTO,
   UpdateSessionReq,
+  VoiceTranscribeResp,
   WorkspaceBrowseResp,
   WorkspaceFilePreviewResp,
   WorkspacePickResp,
@@ -150,13 +152,20 @@ export const api = {
   },
   getSessionFiles: (sessionId: string) =>
     request<SessionFilesResp>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/files`),
+  getSessionContext: (sessionId: string) =>
+    request<SessionContextStats>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/context`),
   sendFeedback: (sessionId: string, messageId: string, feedback: 1 | -1 | 0) =>
     request<{ ok: boolean }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/feedback`, {
       method: 'POST',
       body: JSON.stringify({ message_id: messageId, feedback }),
     }),
   compactSession: (sessionId: string) =>
-    request<{ ok: boolean; summary?: string }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/compact`, {
+    request<{
+      ok: boolean;
+      summary?: string;
+      compacted_count?: number;
+      context_stats?: SessionContextStats;
+    }>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/compact`, {
       method: 'POST',
     }),
   cancelSession: (sessionId: string, turnId?: string) =>
@@ -274,6 +283,19 @@ export const api = {
     const form = new FormData();
     form.append('file', file);
     return request<OfflineInputUploadResp>('/api/v1/services/upload-input', {
+      method: 'POST',
+      body: form,
+    });
+  },
+  transcribeVoice: (
+    audioBlob: Blob,
+    opts?: { language?: string; executionMode?: 'auto' | 'code' | 'service'; filename?: string },
+  ) => {
+    const form = new FormData();
+    form.append('audio', audioBlob, opts?.filename || 'voice.wav');
+    form.append('language', opts?.language || 'auto');
+    form.append('execution_mode', opts?.executionMode || 'auto');
+    return request<VoiceTranscribeResp>('/api/v1/services/stt/transcribe', {
       method: 'POST',
       body: form,
     });

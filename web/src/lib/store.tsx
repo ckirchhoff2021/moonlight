@@ -17,6 +17,7 @@ import type {
   ProviderDTO,
   RoutingDTO,
   ServiceDTO,
+  SessionContextStats,
   SessionDTO,
   SessionFilesResp,
   SkillDTO,
@@ -61,6 +62,7 @@ interface AppContextValue {
   messages: MessageDTO[];
   artifacts: ArtifactDTO[];
   sessionFiles: SessionFilesResp | null;
+  contextStats: SessionContextStats | null;
   pendingApprovals: ApprovalItem[];
   streamTurn: StreamTurnBlock | null;
   wsConnected: boolean;
@@ -92,6 +94,7 @@ interface AppContextValue {
   refreshSkills: (targetCwd?: string) => Promise<void>;
   refreshTasks: () => Promise<void>;
   refreshSessionFiles: () => Promise<void>;
+  refreshSessionContext: () => Promise<void>;
   selectSession: (id: string) => Promise<void>;
   createNewSession: (opts?: {
     title?: string;
@@ -161,6 +164,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [messages, setMessages] = useState<MessageDTO[]>([]);
   const [artifacts, setArtifacts] = useState<ArtifactDTO[]>([]);
   const [sessionFiles, setSessionFiles] = useState<SessionFilesResp | null>(null);
+  const [contextStats, setContextStats] = useState<SessionContextStats | null>(null);
   const [pendingApprovals, setPendingApprovals] = useState<ApprovalItem[]>([]);
   const [streamTurn, setStreamTurn] = useState<StreamTurnBlock | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
@@ -287,6 +291,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  const refreshSessionContext = useCallback(async () => {
+    const sid = activeSessionIdRef.current;
+    if (!sid) {
+      setContextStats(null);
+      return;
+    }
+    try {
+      const stats = await api.getSessionContext(sid);
+      setContextStats(stats);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const loadSessionDetail = useCallback(async (id: string) => {
     try {
       const detail = await api.getSession(id);
@@ -294,6 +312,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setMessages(detail.messages || []);
       setArtifacts(detail.artifacts || []);
       setPendingApprovals(detail.pending_approvals || []);
+      setContextStats(detail.context_stats || null);
       if (detail.session?.cwd) {
         setCwd(detail.session.cwd);
       }
@@ -352,6 +371,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setInspectorOpen(true);
         setInspectorTab('files');
         api.getSessionFiles(created.id).then(setSessionFiles).catch(() => {});
+        api.getSessionContext(created.id).then(setContextStats).catch(() => {});
         void refreshSkills(created.cwd || targetCwd);
         return created;
       } catch (err) {
@@ -380,6 +400,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             setMessages([]);
             setArtifacts([]);
             setSessionFiles(null);
+            setContextStats(null);
             setPendingApprovals([]);
             setStreamTurn(null);
           }
@@ -720,6 +741,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 }
               : null,
           );
+          if (ev.type === 'turn.completed' && d.context_stats && typeof d.context_stats === 'object') {
+            setContextStats(d.context_stats as SessionContextStats);
+          }
           if (ev.type === 'turn.failed' && d.error) {
             pushToast('error', String(d.error));
           }
@@ -803,11 +827,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updated = await api.updateSession(activeSessionId, patch);
         setActiveSession(updated);
         setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        if (patch.model_override !== undefined) {
+          void refreshSessionContext();
+        }
       } catch (err) {
         pushToast('error', err instanceof Error ? err.message : 'Failed to update session');
       }
     },
-    [activeSessionId, pushToast],
+    [activeSessionId, pushToast, refreshSessionContext],
   );
 
   const sendChatMessage = useCallback(
@@ -933,8 +960,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!activeSessionId) return;
     try {
       const res = await api.compactSession(activeSessionId);
+      if (res.context_stats) {
+        setContextStats(res.context_stats);
+      }
       await loadSessionDetail(activeSessionId);
-      pushToast('success', res.summary ? 'Session compacted' : 'Context compacted');
+      const savedMsg =
+        typeof res.compacted_count === 'number' && res.compacted_count > 0
+          ? `Compacted ${res.compacted_count} older message(s)`
+          : res.summary
+            ? 'Session compacted'
+            : 'Context is already compact';
+      pushToast('success', savedMsg);
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Compaction failed');
     }
@@ -1043,6 +1079,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         messages,
         artifacts,
         sessionFiles,
+        contextStats,
         pendingApprovals,
         streamTurn,
         wsConnected,
@@ -1070,6 +1107,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshSkills,
         refreshTasks,
         refreshSessionFiles,
+        refreshSessionContext,
         selectSession,
         createNewSession,
         deleteSessionById,

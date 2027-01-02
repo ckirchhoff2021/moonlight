@@ -143,11 +143,45 @@ export interface ToolCallRecord {
   task_id?: string;
 }
 
+export interface SessionContextBreakdown {
+  system_tokens: number;
+  messages_tokens: number;
+  tool_outputs_tokens: number;
+}
+
+export interface SessionContextStats {
+  context_tokens: number;
+  context_limit: number;
+  usage_ratio: number;
+  usage_pct: number;
+  status: 'ok' | 'warning' | 'critical';
+  should_compact: boolean;
+  warning_threshold_pct: number;
+  critical_threshold_pct: number;
+  message_count: number;
+  active_message_count: number;
+  compacted_times: number;
+  model_id: string;
+  breakdown: SessionContextBreakdown;
+  cumulative_tokens: TokenUsage;
+}
+
 export interface SessionDetailResp {
   session: SessionDTO;
   messages: MessageDTO[];
   artifacts?: ArtifactDTO[];
   pending_approvals?: ApprovalItem[];
+  context_stats?: SessionContextStats;
+}
+
+export interface VoiceTranscribeResp {
+  ok: boolean;
+  text: string;
+  raw_text?: string;
+  language?: string;
+  emotion?: string;
+  execution_mode?: string;
+  latency_ms?: number;
 }
 
 export interface ApprovalItem {

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+import re
+import tempfile
+from pathlib import Path
+from typing import Any, Literal
 
-from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from moonlight.config import ensure_home_dirs
 from moonlight.daemon.state import DaemonState
@@ -16,6 +19,7 @@ from moonlight.services.direct_invoke import (
 from moonlight.services.memory_guard import MemoryBudgetError
 
 router = APIRouter()
+_SENSEVOICE_TAG_RE = re.compile(r"<\|[^|>]+\|>")
 
 
 def _state(request: Request) -> DaemonState:
@@ -45,6 +49,66 @@ async def upload_offline_input(
         content=data,
         mime_type=file.content_type or "application/octet-stream",
     )
+
+
+@router.post("/api/v1/services/stt/transcribe")
+async def transcribe_voice_input(
+    request: Request,
+    audio: UploadFile = File(...),  # noqa: B008
+    language: str = Form("auto"),
+    execution_mode: Literal["auto", "code", "service"] = Form("auto"),
+) -> dict[str, Any]:
+    """Transcribe browser/desktop microphone audio via local SenseVoiceSmall (resident :8101 or direct code)."""
+    state = _state(request)
+    data = await audio.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty audio payload")
+    if len(data) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio exceeds 25MB limit")
+
+    raw_suffix = Path(audio.filename or "voice.wav").suffix.lower()
+    suffix = raw_suffix if raw_suffix in {".wav", ".mp3", ".m4a", ".webm", ".ogg", ".flac"} else ".wav"
+
+    with tempfile.TemporaryDirectory(prefix="moonlight_voice_") as tmp_dir:
+        audio_path = Path(tmp_dir) / f"input{suffix}"
+        audio_path.write_bytes(data)
+
+        try:
+            result = await invoke_offline_service(
+                "stt",
+                instruction=str(audio_path),
+                params={
+                    "audio_path": str(audio_path),
+                    "language": language or "auto",
+                    "use_itn": True,
+                },
+                execution_mode=execution_mode,
+                supervisor=state.supervisor,
+                config=state.config,
+                paths=state.paths,
+                storage=state.storage,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except MemoryBudgetError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if not result.ok:
+        raise HTTPException(
+            status_code=502,
+            detail=result.error or "SenseVoice transcription failed",
+        )
+
+    cleaned_text = _SENSEVOICE_TAG_RE.sub("", result.output_text or "").strip()
+    return {
+        "ok": True,
+        "text": cleaned_text,
+        "raw_text": result.output_text or "",
+        "language": result.metrics.get("language") or result.data.get("language") or language,
+        "emotion": result.metrics.get("emotion") or result.data.get("emotion") or "neutral",
+        "execution_mode": result.execution_mode,
+        "latency_ms": result.latency_ms,
+    }
 
 
 @router.post("/api/v1/services/{service_id}/invoke")

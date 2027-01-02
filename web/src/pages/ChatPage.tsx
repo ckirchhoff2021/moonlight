@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BrainCircuit,
   Check,
   ChevronDown,
   Cpu,
   FolderOpen,
+  Gauge,
   Loader2,
   Lock,
   Minimize2,
@@ -58,6 +60,7 @@ export const ChatPage: React.FC = () => {
     services,
     skills,
     routing,
+    contextStats,
     wsConnected,
     cwd,
     inspectorOpen,
@@ -132,6 +135,11 @@ export const ChatPage: React.FC = () => {
   const defaultBrain = routing?.brain?.primary || envModelOptions[0]?.value || '';
   const effectiveModel = currentModel || defaultBrain;
   const tokens = activeSession?.token_usage || { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  const ctxTokens = contextStats?.context_tokens ?? tokens.total_tokens;
+  const ctxLimit = contextStats?.context_limit ?? 128000;
+  const ctxPct = contextStats?.usage_pct ?? Math.min(100, Math.round((ctxTokens / Math.max(1, ctxLimit)) * 1000) / 10);
+  const ctxStatus = contextStats?.status ?? (ctxPct >= 80 ? 'critical' : ctxPct >= 65 ? 'warning' : 'ok');
+  const formatK = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `${n}`);
 
   const activeModelDisplay = useMemo(() => {
     const envMatch = envModelOptions.find((o) => o.value === effectiveModel);
@@ -513,22 +521,69 @@ export const ChatPage: React.FC = () => {
             ))}
           </div>
 
-          {/* Token Usage */}
-          <div
-            title={`Prompt: ${tokens.prompt_tokens.toLocaleString()} | Completion: ${tokens.completion_tokens.toLocaleString()}`}
-            className="hidden md:flex items-center rounded-lg border bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-500 dark:bg-slate-900/70 dark:text-slate-400"
+          {/* Context Window Token Meter */}
+          <button
+            type="button"
+            onClick={() => {
+              setInspectorTab('context');
+              setInspectorOpen(true);
+            }}
+            title={
+              `Active Context: ${ctxTokens.toLocaleString()} / ${ctxLimit.toLocaleString()} tok (${ctxPct}%)\n` +
+              (contextStats
+                ? `System & Skills: ${contextStats.breakdown.system_tokens.toLocaleString()} | Messages: ${contextStats.breakdown.messages_tokens.toLocaleString()} | Tools: ${contextStats.breakdown.tool_outputs_tokens.toLocaleString()}\nActive msgs: ${contextStats.active_message_count}/${contextStats.message_count} · Compacted: ${contextStats.compacted_times}x\n`
+                : '') +
+              `Cumulative API Usage — Prompt: ${tokens.prompt_tokens.toLocaleString()} | Completion: ${tokens.completion_tokens.toLocaleString()}`
+            }
+            className={`hidden md:flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[11px] transition-colors ${
+              ctxStatus === 'critical'
+                ? 'border-rose-500/50 bg-rose-500/12 text-rose-400'
+                : ctxStatus === 'warning'
+                  ? 'border-amber-500/50 bg-amber-500/12 text-amber-400'
+                  : 'ml-subtle opacity-85 hover:opacity-100'
+            }`}
           >
-            {tokens.total_tokens.toLocaleString()} tok
-          </div>
+            {ctxStatus === 'critical' || ctxStatus === 'warning' ? (
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+            ) : (
+              <Gauge className="h-3 w-3 shrink-0 opacity-70" />
+            )}
+            <span>
+              {formatK(ctxTokens)}/{formatK(ctxLimit)}
+            </span>
+            <span className="h-1.5 w-10 overflow-hidden rounded-full bg-black/15 dark:bg-white/15">
+              <span
+                className={`block h-full rounded-full transition-all ${
+                  ctxStatus === 'critical'
+                    ? 'bg-rose-500'
+                    : ctxStatus === 'warning'
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                }`}
+                style={{ width: `${Math.min(100, Math.max(3, ctxPct))}%` }}
+              />
+            </span>
+            <span className="text-[10px] opacity-75">{Math.round(ctxPct)}%</span>
+          </button>
 
           {/* /compact & /learn Actions */}
           <button
             disabled={!activeSessionId || compacting}
             onClick={() => void handleCompact()}
-            title="Compact older conversation turns (/compact)"
-            className="flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 disabled:opacity-40"
+            title={
+              contextStats?.should_compact
+                ? `Context window is ${ctxPct}% full — click to compact older turns (/compact)`
+                : 'Compact older conversation turns (/compact)'
+            }
+            className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
+              contextStats?.should_compact
+                ? ctxStatus === 'critical'
+                  ? 'border-rose-500/60 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
+                  : 'border-amber-500/60 bg-amber-500/15 text-amber-400 hover:bg-amber-500/25'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
           >
-            <Minimize2 className="h-3.5 w-3.5" />
+            {compacting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Minimize2 className="h-3.5 w-3.5" />}
             <span className="hidden sm:inline">/compact</span>
           </button>
 

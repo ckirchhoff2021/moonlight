@@ -48,6 +48,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<EOF
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Moonlight uses the microphone for local offline voice input transcription via SenseVoiceSmall.</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>

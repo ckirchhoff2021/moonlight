@@ -1,10 +1,14 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Compass,
   Cpu,
   FileText,
   Flame,
+  Loader2,
+  Mic,
+  Minimize2,
   Paperclip,
   SearchCheck,
   Send,
@@ -18,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { WavVoiceRecorder } from '../lib/audioRecorder';
 import { useApp } from '../lib/store';
 import type { AttachmentRef, EngineKind, PermissionMode } from '../lib/types';
 import { SLASH_WORKFLOWS, matchSlashWorkflow } from '../lib/workflows';
@@ -44,6 +49,7 @@ export const Composer: React.FC = () => {
     skills,
     services,
     sessionFiles,
+    contextStats,
     cwd,
     createNewSession,
     updateActiveSession,
@@ -59,11 +65,134 @@ export const Composer: React.FC = () => {
   const [dragOver, setDragOver] = useState(false);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [dismissedPopup, setDismissedPopup] = useState(false);
+  const [compactingBanner, setCompactingBanner] = useState(false);
+  const [dismissedWarningKey, setDismissedWarningKey] = useState<string | null>(null);
+
+  // SenseVoice voice input state
+  const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'transcribing'>('idle');
+  const [voiceLevel, setVoiceLevel] = useState(0);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceLang, setVoiceLang] = useState<'auto' | 'zh' | 'en'>('auto');
+  const recorderRef = useRef<WavVoiceRecorder | null>(null);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+    };
+  }, []);
+
   const isGenerating = streamTurn?.status === 'running';
+
+  const warningKey =
+    contextStats?.should_compact && activeSessionId
+      ? `${activeSessionId}:${contextStats.status}:${contextStats.compacted_times}`
+      : null;
+  const showCompactAlert = Boolean(warningKey && dismissedWarningKey !== warningKey);
+
+  const handleBannerCompact = async () => {
+    setCompactingBanner(true);
+    try {
+      await compactActiveSession();
+    } finally {
+      setCompactingBanner(false);
+    }
+  };
+
+  const formatDuration = (sec: number) => {
+    const s = Math.max(0, Math.floor(sec));
+    const mm = String(Math.floor(s / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
+    return `${mm}:${ss}`;
+  };
+
+  const handleStartVoice = async () => {
+    if (voiceState !== 'idle') return;
+    try {
+      const rec = new WavVoiceRecorder();
+      recorderRef.current = rec;
+      setVoiceLevel(0);
+      setVoiceSeconds(0);
+      await rec.start(({ level, durationSec }) => {
+        setVoiceLevel(level);
+        setVoiceSeconds(durationSec);
+      });
+      setVoiceState('recording');
+    } catch (err) {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+      setVoiceState('idle');
+      pushToast(
+        'error',
+        err instanceof Error
+          ? `Microphone access failed: ${err.message}`
+          : 'Unable to access microphone',
+      );
+    }
+  };
+
+  const handleCancelVoice = () => {
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    setVoiceState('idle');
+    setVoiceLevel(0);
+    setVoiceSeconds(0);
+  };
+
+  const handleStopAndTranscribeVoice = async () => {
+    if (voiceState !== 'recording' || !recorderRef.current) return;
+    const rec = recorderRef.current;
+    recorderRef.current = null;
+    setVoiceState('transcribing');
+    setVoiceLevel(0);
+    try {
+      const recorded = await rec.stop();
+      if (recorded.durationSec < 0.25) {
+        pushToast('info', 'Recording too short — hold or speak a bit longer');
+        setVoiceState('idle');
+        return;
+      }
+      const res = await api.transcribeVoice(recorded.blob, {
+        language: voiceLang,
+        executionMode: 'auto',
+        filename: 'voice_input.wav',
+      });
+      const transcript = (res.text || '').trim();
+      if (!transcript) {
+        pushToast('info', 'No speech detected by SenseVoice');
+      } else {
+        const cur = composerDraft;
+        const needsSpace = cur.length > 0 && !/[\s\n]$/.test(cur);
+        const nextText = `${cur}${needsSpace ? ' ' : ''}${transcript}`;
+        setComposerDraft(nextText);
+        window.requestAnimationFrame(() => {
+          const el = textareaRef.current;
+          if (el) {
+            el.focus();
+            el.style.height = 'auto';
+            el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+          }
+        });
+        const secStr = res.latency_ms ? `${(res.latency_ms / 1000).toFixed(1)}s` : '';
+        const modeTag = res.execution_mode === 'code' ? 'SenseVoice direct' : 'SenseVoice :8101';
+        pushToast(
+          'success',
+          `Transcribed${secStr ? ` in ${secStr}` : ''} (${res.language || voiceLang} · ${modeTag})`,
+        );
+      }
+    } catch (err) {
+      pushToast(
+        'error',
+        err instanceof Error ? err.message : 'SenseVoice transcription failed',
+      );
+    } finally {
+      setVoiceState('idle');
+      setVoiceSeconds(0);
+    }
+  };
 
   const slashCommands: SuggestionItem[] = useMemo(
     () => [
@@ -660,6 +789,112 @@ export const Composer: React.FC = () => {
           </div>
         )}
 
+        {/* Context Length Compaction Reminder Banner */}
+        {showCompactAlert && contextStats && (
+          <div
+            className={`mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+              contextStats.status === 'critical'
+                ? 'border-rose-500/45 bg-rose-500/12 text-rose-400'
+                : 'border-amber-500/45 bg-amber-500/12 text-amber-400'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span className="truncate">
+                Context window is{' '}
+                <strong className="font-mono">{contextStats.usage_pct}%</strong> full (
+                <span className="font-mono">
+                  {contextStats.context_tokens.toLocaleString()} / {contextStats.context_limit.toLocaleString()}
+                </span>{' '}
+                tokens). Compact older turns to keep responses fast and accurate.
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={compactingBanner}
+                onClick={() => void handleBannerCompact()}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-50 ${
+                  contextStats.status === 'critical' ? 'bg-rose-600' : 'bg-amber-600'
+                }`}
+              >
+                {compactingBanner ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Minimize2 className="h-3 w-3" />
+                )}
+                <span>Compact Now</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedWarningKey(warningKey)}
+                title="Dismiss reminder"
+                className="rounded p-1 opacity-70 hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Voice Recording / SenseVoice Transcription Bar */}
+        {voiceState !== 'idle' && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs">
+            {voiceState === 'recording' ? (
+              <>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                  <span className="font-semibold text-rose-400">Recording voice</span>
+                  <span className="font-mono text-[11px] opacity-80">{formatDuration(voiceSeconds)}</span>
+                  <div className="flex items-end gap-0.5 h-4">
+                    {[0.35, 0.7, 1.0, 0.85, 0.55, 0.9, 0.45].map((mult, idx) => (
+                      <span
+                        key={idx}
+                        className="w-1 rounded-full bg-rose-400 transition-all duration-75"
+                        style={{
+                          height: `${Math.max(20, Math.min(100, Math.round(voiceLevel * mult * 100 + 18)))}%`,
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <select
+                    value={voiceLang}
+                    onChange={(e) => setVoiceLang(e.target.value as 'auto' | 'zh' | 'en')}
+                    title="SenseVoice recognition language"
+                    className="rounded-lg border px-1.5 py-1 text-[10.5px] font-medium outline-none ml-card"
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="zh">中文</option>
+                    <option value="en">EN</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleCancelVoice}
+                    className="rounded-lg border px-2 py-1 text-[11px] opacity-80 hover:opacity-100 ml-card"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleStopAndTranscribeVoice()}
+                    className="flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>Done & Transcribe</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-2 text-indigo-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span className="font-medium">Transcribing audio with local SenseVoiceSmall...</span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Active Workflow Banner */}
         {activeWorkflowMatch && (
           <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs ml-subtle">
@@ -746,6 +981,38 @@ export const Composer: React.FC = () => {
             placeholder="Message Moonlight... (/ for commands, @ for files, CLIs, skills, KB, memory)"
             className="max-h-44 flex-1 resize-none bg-transparent py-1.5 text-sm leading-relaxed outline-none placeholder:text-slate-400"
           />
+
+          <button
+            type="button"
+            disabled={voiceState === 'transcribing'}
+            onClick={() => {
+              if (voiceState === 'recording') {
+                void handleStopAndTranscribeVoice();
+              } else {
+                void handleStartVoice();
+              }
+            }}
+            title={
+              voiceState === 'recording'
+                ? 'Stop recording and transcribe with SenseVoice'
+                : voiceState === 'transcribing'
+                  ? 'Transcribing with SenseVoice...'
+                  : 'Voice input via local SenseVoiceSmall (click to record)'
+            }
+            className={`rounded-xl p-2 transition-colors disabled:opacity-50 ${
+              voiceState === 'recording'
+                ? 'bg-rose-600 text-white animate-pulse hover:bg-rose-500'
+                : 'text-slate-500 hover:bg-slate-200 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+            }`}
+          >
+            {voiceState === 'transcribing' ? (
+              <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
+            ) : voiceState === 'recording' ? (
+              <Square className="h-4 w-4 fill-current" />
+            ) : (
+              <Mic className="h-4 w-4" />
+            )}
+          </button>
 
           {isGenerating ? (
             <button

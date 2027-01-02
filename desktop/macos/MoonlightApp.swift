@@ -561,6 +561,21 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         }
     }
 
+    @available(macOS 12.0, *)
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        if (origin.host == "127.0.0.1" || origin.host == "localhost") && type == .microphone {
+            decisionHandler(.grant)
+        } else {
+            decisionHandler(.prompt)
+        }
+    }
+
     // MARK: - WKNavigationDelegate & WKDownloadDelegate
 
     func webView(

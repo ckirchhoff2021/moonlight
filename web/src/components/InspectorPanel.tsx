@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   Brain,
   FileDiff,
+  Gauge,
   Globe,
   Link2,
   ListTodo,
+  Minimize2,
   Package,
   Plus,
   RefreshCw,
@@ -27,9 +30,11 @@ export const InspectorPanel: React.FC = () => {
     setInspectorTab,
     artifacts,
     sessionFiles,
+    contextStats,
     tasks,
     skills,
     refreshTasks,
+    compactActiveSession,
     activeSession,
     messages,
     streamTurn,
@@ -225,6 +230,104 @@ export const InspectorPanel: React.FC = () => {
 
         {inspectorTab === 'context' && (
           <div className="space-y-4">
+            {/* Context Window Meter */}
+            {contextStats && (
+              <div
+                className={`rounded-xl border p-3 text-xs space-y-2 ${
+                  contextStats.status === 'critical'
+                    ? 'border-rose-500/40 bg-rose-500/8'
+                    : contextStats.status === 'warning'
+                      ? 'border-amber-500/40 bg-amber-500/8'
+                      : 'ml-subtle'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider opacity-70">
+                    {contextStats.status === 'ok' ? (
+                      <Gauge className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <AlertTriangle
+                        className={`h-3.5 w-3.5 ${
+                          contextStats.status === 'critical' ? 'text-rose-500' : 'text-amber-500'
+                        }`}
+                      />
+                    )}
+                    Context Window
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                      contextStats.status === 'critical'
+                        ? 'bg-rose-500/20 text-rose-400'
+                        : contextStats.status === 'warning'
+                          ? 'bg-amber-500/20 text-amber-400'
+                          : 'bg-emerald-500/15 text-emerald-500'
+                    }`}
+                  >
+                    {contextStats.usage_pct}%
+                  </span>
+                </div>
+
+                <div className="h-2 w-full overflow-hidden rounded-full bg-black/15 dark:bg-white/10">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      contextStats.status === 'critical'
+                        ? 'bg-rose-500'
+                        : contextStats.status === 'warning'
+                          ? 'bg-amber-500'
+                          : 'bg-emerald-500'
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(2, contextStats.usage_pct))}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between font-mono text-[11px]">
+                  <span className="font-semibold">{contextStats.context_tokens.toLocaleString()} tok</span>
+                  <span className="opacity-60">/ {contextStats.context_limit.toLocaleString()}</span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5 pt-0.5 text-[10px]">
+                  <div className="rounded-lg border px-2 py-1 ml-card">
+                    <div className="opacity-55">System</div>
+                    <div className="font-mono font-semibold">
+                      {contextStats.breakdown.system_tokens.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border px-2 py-1 ml-card">
+                    <div className="opacity-55">Messages</div>
+                    <div className="font-mono font-semibold">
+                      {contextStats.breakdown.messages_tokens.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border px-2 py-1 ml-card">
+                    <div className="opacity-55">Tools</div>
+                    <div className="font-mono font-semibold">
+                      {contextStats.breakdown.tool_outputs_tokens.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] opacity-65 pt-0.5">
+                  <span>
+                    Active msgs: {contextStats.active_message_count}/{contextStats.message_count}
+                  </span>
+                  <span>Compacted: {contextStats.compacted_times}×</span>
+                </div>
+
+                {contextStats.should_compact && (
+                  <button
+                    type="button"
+                    onClick={() => void compactActiveSession()}
+                    className={`mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white transition-opacity hover:opacity-95 ${
+                      contextStats.status === 'critical' ? 'bg-rose-600' : 'bg-amber-600'
+                    }`}
+                  >
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    Compact Older Turns (/compact)
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="rounded-xl border bg-slate-50 p-3 text-xs dark:bg-slate-900/60 space-y-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Session Runtime</div>
               <div className="flex justify-between">

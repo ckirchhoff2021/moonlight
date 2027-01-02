@@ -32,6 +32,10 @@ from moonlight.dispatch.parsers import discover_extra_output_roots, extract_arti
 from moonlight.events import EventType, MoonlightEvent
 from moonlight.runtime.approval import ApprovalFSM
 from moonlight.runtime.compact import compact_messages
+from moonlight.runtime.context_meter import (
+    compute_session_context_stats,
+    slice_active_context_messages,
+)
 from moonlight.runtime.engine import ApprovalDecision, TurnContext
 from moonlight.runtime.slash_workflows import expand_slash_workflow, list_slash_workflows
 from moonlight.storage.db import ApprovalRecord, SessionRecord
@@ -45,6 +49,41 @@ def _state_from_request(request: Request) -> DaemonState:
 
 def _state_from_ws(ws: WebSocket) -> DaemonState:
     return ws.app.state.daemon
+
+
+def _build_session_system_prompt(state: DaemonState, session_cwd: Path) -> str:
+    skills_prompt = state.skills_scanner.build_skills_system_prompt(cwd=session_cwd)
+    base_system_prompt = (
+        "You are Moonlight, a local AI agent platform for Apple Silicon.\n"
+        "Operate cleanly in the assigned workspace, verify edits with tests when relevant, "
+        "respect permission modes, and avoid exposing secrets."
+    )
+    return f"{base_system_prompt}\n\n{skills_prompt}" if skills_prompt else base_system_prompt
+
+
+def _effective_session_model(state: DaemonState, session: SessionRecord) -> str:
+    if session.model_override:
+        return session.model_override
+    brain_route = state.config.routing.get("brain")
+    if brain_route and brain_route.primary:
+        return brain_route.primary
+    return ""
+
+
+def _compute_session_context(
+    state: DaemonState,
+    session: SessionRecord,
+    messages: list[Any] | None = None,
+) -> dict[str, Any]:
+    msg_list = messages if messages is not None else state.storage.list_messages(session.id)
+    session_cwd = Path(session.cwd).expanduser() if session.cwd else Path.cwd()
+    sys_prompt = _build_session_system_prompt(state, session_cwd)
+    return compute_session_context_stats(
+        msg_list,
+        system_prompt=sys_prompt,
+        model_id=_effective_session_model(state, session),
+        cumulative_tokens=session.token_usage,
+    )
 
 
 def _session_to_dto(rec: SessionRecord) -> dict[str, Any]:
@@ -352,6 +391,13 @@ async def _consume_turn_stream(
                     type=EventType.TURN_COMPLETED,
                     data={"text": final_text},
                 )
+            if terminal_event.type == EventType.TURN_COMPLETED:
+                latest_sess = state.storage.get_session(session_id)
+                if latest_sess is not None:
+                    terminal_event.data = {
+                        **dict(terminal_event.data or {}),
+                        "context_stats": _compute_session_context(state, latest_sess),
+                    }
             _persist_event(state, terminal_event)
             state.record_session_event(terminal_event)
             await state.event_bus.publish(terminal_event)
@@ -415,12 +461,13 @@ async def _start_session_turn(
 
         turn_id = uuid.uuid4().hex
         prior_messages = state.storage.list_messages(session.id)
+        active_prior, _ = slice_active_context_messages(prior_messages)
         history = [
             {
                 "role": m.role,
                 "content": m.content,
             }
-            for m in prior_messages
+            for m in active_prior
             if m.role in {"user", "assistant", "system"}
         ]
 
@@ -463,15 +510,7 @@ async def _start_session_turn(
             effective_user_msg = f"{effective_user_msg}\n\n[Attachments]\n{att_lines}"
 
         session_cwd = Path(session.cwd).expanduser()
-        skills_prompt = state.skills_scanner.build_skills_system_prompt(cwd=session_cwd)
-        base_system_prompt = (
-            "You are Moonlight, a local AI agent platform for Apple Silicon.\n"
-            "Operate cleanly in the assigned workspace, verify edits with tests when relevant, "
-            "respect permission modes, and avoid exposing secrets."
-        )
-        full_system_prompt = (
-            f"{base_system_prompt}\n\n{skills_prompt}" if skills_prompt else base_system_prompt
-        )
+        full_system_prompt = _build_session_system_prompt(state, session_cwd)
 
         engine = state.get_engine(session.engine)
         ctx = TurnContext(
@@ -739,7 +778,8 @@ async def get_session(request: Request, session_id: str) -> dict[str, Any]:
     session = state.storage.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail=f"Session not found: {session_id}")
-    messages = [m.model_dump(mode="json") for m in state.storage.list_messages(session_id)]
+    msg_records = state.storage.list_messages(session_id)
+    messages = [m.model_dump(mode="json") for m in msg_records]
     artifacts = [
         a.model_dump(mode="json") for a in state.storage.list_artifacts(session_id=session_id)
     ]
@@ -753,7 +793,17 @@ async def get_session(request: Request, session_id: str) -> dict[str, Any]:
         "messages": messages,
         "artifacts": artifacts,
         "pending_approvals": pending,
+        "context_stats": _compute_session_context(state, session, msg_records),
     }
+
+
+@router.get("/api/v1/sessions/{session_id}/context")
+async def get_session_context(request: Request, session_id: str) -> dict[str, Any]:
+    state = _state_from_request(request)
+    session = state.storage.get_session(session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail=f"Session not found: {session_id}")
+    return _compute_session_context(state, session)
 
 
 @router.patch("/api/v1/sessions/{session_id}")
@@ -988,6 +1038,7 @@ async def compact_session(request: Request, session_id: str) -> dict[str, Any]:
         "compacted_count": res.compacted_count,
         "used_llm": res.used_llm,
         "model_used": res.model_used,
+        "context_stats": _compute_session_context(state, session),
     }
 
 
