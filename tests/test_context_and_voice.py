@@ -149,3 +149,111 @@ def test_session_context_endpoint_and_voice_transcribe_endpoint(
             files={"audio": ("empty.wav", b"", "audio/wav")},
         )
         assert empty_resp.status_code == 400
+
+
+def test_failed_turn_preserves_tool_logs_and_chinese_media_preview_decodes(tmp_path: Path) -> None:
+    """Verify failed turns persist partial logs/tools/error into messages, and double-encoded Chinese paths preview 200."""
+    import time
+    import urllib.parse
+    from collections.abc import AsyncIterator
+
+    from moonlight.events import EventType, MoonlightEvent
+    from moonlight.runtime.engine import AgentEngine, ApprovalDecision, TurnContext
+
+    class _FailingEngine(AgentEngine):
+        engine_id = "failing"
+
+        async def run_turn(self, ctx: TurnContext) -> AsyncIterator[MoonlightEvent]:
+            yield MoonlightEvent(
+                session_id=ctx.session_id,
+                turn_id=ctx.turn_id,
+                type=EventType.TURN_STARTED,
+                data={"engine": "failing"},
+            )
+            yield MoonlightEvent(
+                session_id=ctx.session_id,
+                turn_id=ctx.turn_id,
+                type=EventType.ASSISTANT_TEXT_DELTA,
+                data={"delta": "Starting video generation..."},
+            )
+            yield MoonlightEvent(
+                session_id=ctx.session_id,
+                turn_id=ctx.turn_id,
+                type=EventType.TOOL_STARTED,
+                data={"tool_call_id": "tc_1", "tool_name": "run_shell", "args": {"command": "media-cli drama"}},
+            )
+            yield MoonlightEvent(
+                session_id=ctx.session_id,
+                turn_id=ctx.turn_id,
+                type=EventType.TOOL_OUTPUT_DELTA,
+                data={"tool_call_id": "tc_1", "delta": "step 1 ok\n"},
+            )
+            raise RuntimeError("Upstream API timeout after 120s")
+
+        async def resume_approval(
+            self,
+            ctx: TurnContext,
+            approval_id: str,
+            decision: ApprovalDecision,
+        ) -> AsyncIterator[MoonlightEvent]:
+            if False:
+                yield MoonlightEvent(session_id=ctx.session_id, turn_id=ctx.turn_id, type=EventType.TURN_COMPLETED)
+
+        async def cancel(self, session_id: str, turn_id: str) -> None:
+            return None
+
+    paths = MoonlightPaths.from_env(tmp_path / "moonlight_home")
+    outputs_dir = tmp_path / "outputs"
+    outputs_dir.mkdir(parents=True)
+    img_path = outputs_dir / "宫崎骏风格_夏日乡村.jpg"
+    img_path.write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF")
+
+    cfg = MoonlightConfig(research_cli_root=tmp_path / "rc", outputs_root=outputs_dir)
+    failing = _FailingEngine()
+    app = create_app(
+        config=cfg,
+        paths=paths,
+        engines={"deepagents": failing, "native": failing},
+        manage_lifecycle=False,
+        start_idle_reaper=False,
+    )
+
+    with TestClient(app) as tc:
+        # 1. Double-encoded Chinese image path still returns 200 OK
+        encoded_once = urllib.parse.quote(str(img_path), safe="/")
+        prev_resp = tc.get("/api/v1/media/preview", params={"path": encoded_once})
+        assert prev_resp.status_code == 200
+        assert prev_resp.headers["content-type"].startswith("image/jpeg")
+
+        # 2. Failed turn persists partial output, tool call logs, and error banner into session messages
+        sess = tc.post("/api/v1/sessions", json={"title": "Fail Log Test", "cwd": str(tmp_path)}).json()
+        sid = sess["id"]
+        send_resp = tc.post(
+            f"/api/v1/sessions/{sid}/messages",
+            json={
+                "content": "Create a short video",
+                "attachments": [
+                    {"id": "a1", "filename": "宫崎骏风格_夏日乡村.jpg", "path": str(img_path), "mime_type": "image/jpeg"}
+                ],
+            },
+        )
+        assert send_resp.status_code == 200
+
+        # Wait briefly for background turn to fail and persist
+        detail = None
+        for _ in range(30):
+            detail = tc.get(f"/api/v1/sessions/{sid}").json()
+            if len(detail["messages"]) >= 2:
+                break
+            time.sleep(0.05)
+
+        assert detail is not None and len(detail["messages"]) == 2
+        user_msg, asst_msg = detail["messages"][0], detail["messages"][1]
+        assert "[Attachments]" in user_msg["content"]
+        assert "宫崎骏风格_夏日乡村.jpg" in user_msg["content"]
+        assert "Starting video generation..." in asst_msg["content"]
+        assert "Upstream API timeout after 120s" in asst_msg["content"]
+        assert len(asst_msg["tool_calls"]) == 1
+        assert asst_msg["tool_calls"][0]["status"] == "failed"
+        assert "step 1 ok" in asst_msg["tool_calls"][0]["output"]
+

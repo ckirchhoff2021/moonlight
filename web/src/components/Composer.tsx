@@ -77,6 +77,15 @@ export const Composer: React.FC = () => {
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerDraftRef = useRef(composerDraft);
+  composerDraftRef.current = composerDraft;
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  }, [composerDraft]);
 
   useEffect(() => {
     return () => {
@@ -164,7 +173,7 @@ export const Composer: React.FC = () => {
       if (!transcript) {
         pushToast('info', 'No speech detected by SenseVoice');
       } else {
-        const cur = composerDraft;
+        const cur = composerDraftRef.current;
         const needsSpace = cur.length > 0 && !/[\s\n]$/.test(cur);
         const nextText = `${cur}${needsSpace ? ' ' : ''}${transcript}`;
         setComposerDraft(nextText);
@@ -172,6 +181,8 @@ export const Composer: React.FC = () => {
           const el = textareaRef.current;
           if (el) {
             el.focus();
+            el.selectionStart = nextText.length;
+            el.selectionEnd = nextText.length;
             el.style.height = 'auto';
             el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
           }

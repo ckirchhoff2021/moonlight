@@ -8,6 +8,7 @@ import mimetypes
 import os
 import subprocess
 import time
+import urllib.parse
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -351,6 +352,26 @@ async def _consume_turn_stream(
             final_text = "".join(text_parts)
             final_thinking = "".join(thinking_parts)
             tool_list = list(tools_by_id.values())
+
+            failure_banner = ""
+            if terminal_event is not None and terminal_event.type == EventType.TURN_FAILED:
+                err_detail = str(terminal_event.data.get("error") or (errors[-1] if errors else "Unknown error"))
+                failure_banner = f"> **Turn failed:** {err_detail}"
+                for t in tool_list:
+                    if t.get("status") in {"running", "proposed"}:
+                        t["status"] = "failed"
+                        t["error"] = err_detail
+            elif terminal_event is not None and terminal_event.type == EventType.TURN_CANCELLED:
+                reason = str(terminal_event.data.get("reason") or "Turn cancelled")
+                failure_banner = f"> **Turn interrupted:** {reason}"
+                for t in tool_list:
+                    if t.get("status") in {"running", "proposed"}:
+                        t["status"] = "failed"
+                        t["error"] = reason
+
+            if failure_banner:
+                final_text = f"{final_text.rstrip()}\n\n{failure_banner}" if final_text.strip() else failure_banner
+
             if final_text:
                 await _capture_media_artifacts_from_text(final_text)
             if final_text or final_thinking or tool_list:
@@ -404,11 +425,33 @@ async def _consume_turn_stream(
     except asyncio.CancelledError:
         if state.active_turns.get(session_id) is active_turn:
             state.active_turns.pop(session_id, None)
+        # Preserve any partial text, thinking, and tool call logs collected before cancellation
+        partial_text = "".join(text_parts).rstrip()
+        partial_thinking = "".join(thinking_parts)
+        tool_list = list(tools_by_id.values())
+        cancel_reason = "Turn cancelled or interrupted (e.g. user stop or daemon restart)."
+        for t in tool_list:
+            if t.get("status") in {"running", "proposed"}:
+                t["status"] = "failed"
+                t["error"] = cancel_reason
+        saved_text = (
+            f"{partial_text}\n\n> **Turn interrupted:** {cancel_reason}"
+            if partial_text
+            else f"> **Turn interrupted:** {cancel_reason}"
+        )
+        state.storage.add_message(
+            session_id,
+            turn_id=turn_id,
+            role="assistant",
+            content=saved_text,
+            thinking=partial_thinking,
+            tool_calls=tool_list,
+        )
         cancel_ev = MoonlightEvent(
             session_id=session_id,
             turn_id=turn_id,
             type=EventType.TURN_CANCELLED,
-            data={"reason": "Turn cancelled"},
+            data={"reason": cancel_reason},
         )
         _persist_event(state, cancel_ev)
         state.record_session_event(cancel_ev)
@@ -418,7 +461,43 @@ async def _consume_turn_stream(
         if state.active_turns.get(session_id) is active_turn:
             state.active_turns.pop(session_id, None)
         secrets = state.config.get_secret_values(paths=state.paths)
-        err_msg = redact_secrets(str(exc), secrets)
+        err_msg = redact_secrets(str(exc), secrets) or exc.__class__.__name__
+        errors.append(err_msg)
+        # Persist partial text, thinking, tool call logs, and error message so the chat UI never loses logs
+        partial_text = "".join(text_parts).rstrip()
+        partial_thinking = "".join(thinking_parts)
+        tool_list = list(tools_by_id.values())
+        for t in tool_list:
+            if t.get("status") in {"running", "proposed"}:
+                t["status"] = "failed"
+                t["error"] = err_msg
+        saved_text = (
+            f"{partial_text}\n\n> **Turn failed:** {err_msg}"
+            if partial_text
+            else f"> **Turn failed:** {err_msg}"
+        )
+        state.storage.add_message(
+            session_id,
+            turn_id=turn_id,
+            role="assistant",
+            content=saved_text,
+            thinking=partial_thinking,
+            tool_calls=tool_list,
+        )
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        state.storage.create_trace(
+            session_id=session_id,
+            turn_id=turn_id,
+            engine=active_turn.engine_id,
+            model_used=model_used,
+            tool_sequence=[
+                {"tool_name": t.get("tool_name", ""), "status": t.get("status", "")}
+                for t in tool_list
+            ],
+            errors=errors,
+            step_count=max(1, len(tool_list)),
+            duration_ms=duration_ms,
+        )
         fail_ev = MoonlightEvent(
             session_id=session_id,
             turn_id=turn_id,
@@ -471,11 +550,23 @@ async def _start_session_turn(
             if m.role in {"user", "assistant", "system"}
         ]
 
+        persisted_user_content = req.content
+        if req.attachments:
+            att_lines = "\n".join(
+                f"- {a.get('filename', 'file')}: {a.get('path', '')} ({a.get('mime_type', '')})"
+                for a in req.attachments
+            )
+            persisted_user_content = (
+                f"{req.content}\n\n[Attachments]\n{att_lines}"
+                if req.content.strip()
+                else f"[Attachments]\n{att_lines}"
+            )
+
         state.storage.add_message(
             session.id,
             turn_id=turn_id,
             role="user",
-            content=req.content,
+            content=persisted_user_content,
         )
 
         # Auto-title first turn if default title
@@ -1233,7 +1324,14 @@ def _assert_safe_content_target(
     session_id: str | None = None,
     include_all_session_cwds: bool = False,
 ) -> Path:
-    target = Path(os.path.realpath(os.path.expanduser(raw_path)))
+    resolved_raw = raw_path
+    candidate = Path(os.path.realpath(os.path.expanduser(resolved_raw)))
+    if not candidate.is_file() and "%" in resolved_raw:
+        unquoted = urllib.parse.unquote(resolved_raw)
+        alt = Path(os.path.realpath(os.path.expanduser(unquoted)))
+        if alt.is_file():
+            candidate = alt
+    target = candidate
     home_root = Path(os.path.realpath(state.paths.home))
 
     # Explicitly block sensitive internal files inside MOONLIGHT_HOME or .env anywhere

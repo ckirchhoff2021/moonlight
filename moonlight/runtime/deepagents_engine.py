@@ -431,12 +431,38 @@ class DeepAgentsEngine:
                     side_effects_started = False
                     streamed_msg_ids: set[str] = set()
                     proposed_call_ids: set[str] = set()
+                    prior_msg_ids: set[str] = set()
+                    prior_tool_call_ids: set[str] = set()
                     final_text_parts: list[str] = []
                     interrupted = False
 
                     try:
                         model = self._build_model_for_target(ctx, target)
                         agent = self._build_agent(ctx, model, checkpointer)
+                        # Snapshot pre-existing checkpoint message/tool IDs so internal middleware
+                        # (e.g. PatchToolCallsMiddleware after an interrupted turn) never replays
+                        # prior turns' AIMessages or ToolMessages into the current turn's output.
+                        try:
+                            prev_state = await agent.aget_state(run_cfg)
+                            prev_vals = getattr(prev_state, "values", None) if prev_state is not None else None
+                            prev_msgs = prev_vals.get("messages") if isinstance(prev_vals, dict) else None
+                            if isinstance(prev_msgs, list):
+                                for pm in prev_msgs:
+                                    pm_id = str(getattr(pm, "id", "") or "")
+                                    if pm_id:
+                                        prior_msg_ids.add(pm_id)
+                                    if isinstance(pm, AIMessage):
+                                        for ptc in pm.tool_calls or []:
+                                            ptc_id = str(ptc.get("id") or "")
+                                            if ptc_id:
+                                                prior_tool_call_ids.add(ptc_id)
+                                    elif isinstance(pm, ToolMessage):
+                                        ptc_id = str(pm.tool_call_id or "")
+                                        if ptc_id:
+                                            prior_tool_call_ids.add(ptc_id)
+                        except Exception as state_exc:  # noqa: BLE001
+                            logger.debug("Skipping prior state snapshot: %s", state_exc)
+
                         prepared_input = await self._prepare_graph_input(
                             agent,
                             run_cfg,
@@ -557,7 +583,11 @@ class DeepAgentsEngine:
                                     for msg in msgs:
                                         if isinstance(msg, AIMessage):
                                             msg_id = str(getattr(msg, "id", "") or "")
+                                            if msg_id and msg_id in prior_msg_ids:
+                                                continue
                                             if msg_id not in streamed_msg_ids:
+                                                if msg_id:
+                                                    streamed_msg_ids.add(msg_id)
                                                 text_val, thinking_val = _extract_text_from_content(
                                                     msg.content
                                                 )
@@ -629,10 +659,15 @@ class DeepAgentsEngine:
                                                         )
 
                                         elif isinstance(msg, ToolMessage):
+                                            tc_id = str(msg.tool_call_id or "")
+                                            tm_id = str(getattr(msg, "id", "") or "")
+                                            if (tm_id and tm_id in prior_msg_ids) or (
+                                                tc_id and tc_id in prior_tool_call_ids and tc_id not in proposed_call_ids
+                                            ):
+                                                continue
                                             side_effects_started = True
                                             raw_name = str(msg.name or "")
                                             norm_name = normalize_deepagents_tool_name(raw_name)
-                                            tc_id = str(msg.tool_call_id or "")
                                             content_str = self._redact(str(msg.content or ""))
                                             status = getattr(msg, "status", "success")
                                             is_denied = status == "error" and (

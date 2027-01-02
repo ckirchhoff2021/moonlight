@@ -852,13 +852,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const sock = openSessionSocket(targetSessionId);
       const wsReady = await sock.waitForOpen(1200);
 
-      // Optimistic user message display
+      // Optimistic user message display (including attached image/audio chips)
+      const optimisticContent =
+        attachments && attachments.length > 0
+          ? `${content ? `${content}\n\n` : ''}[Attachments]\n${attachments
+              .map((a) => `- ${a.filename}: ${a.path} (${a.mime_type})`)
+              .join('\n')}`
+          : content;
       const optimisticUser: MessageDTO = {
         id: `local_${Date.now()}`,
         session_id: targetSessionId,
         turn_id: `pending_${Date.now()}`,
         role: 'user',
-        content,
+        content: optimisticContent,
         created_at: new Date().toISOString(),
       };
       setMessages((prev) => [...prev, optimisticUser]);

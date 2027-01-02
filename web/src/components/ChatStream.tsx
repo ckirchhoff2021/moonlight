@@ -218,6 +218,53 @@ const CodeBlock: React.FC<{ className?: string; children: React.ReactNode }> = (
   );
 };
 
+function safeDecodeLocalPath(raw: string): string {
+  const cleaned = raw.startsWith('file://') ? raw.replace(/^file:\/\//, '') : raw;
+  try {
+    return decodeURIComponent(cleaned);
+  } catch {
+    return cleaned;
+  }
+}
+
+interface ParsedUserAttachment {
+  filename: string;
+  path: string;
+  mimeType: string;
+}
+
+function splitUserAttachments(rawContent: string): {
+  text: string;
+  attachments: ParsedUserAttachment[];
+} {
+  const marker = '\n\n[Attachments]\n';
+  let text = rawContent;
+  let block = '';
+  const idx = rawContent.indexOf(marker);
+  if (idx >= 0) {
+    text = rawContent.slice(0, idx);
+    block = rawContent.slice(idx + marker.length);
+  } else if (rawContent.startsWith('[Attachments]\n')) {
+    text = '';
+    block = rawContent.slice('[Attachments]\n'.length);
+  } else {
+    return { text: rawContent, attachments: [] };
+  }
+
+  const attachments: ParsedUserAttachment[] = [];
+  for (const line of block.split('\n')) {
+    const m = /^-\s+(.+?):\s+(.+?)\s+\(([^)]*)\)\s*$/.exec(line.trim());
+    if (m) {
+      attachments.push({
+        filename: m[1].trim(),
+        path: m[2].trim(),
+        mimeType: m[3].trim(),
+      });
+    }
+  }
+  return { text, attachments };
+}
+
 const MarkdownContent: React.FC<{ content: string }> = ({ content }) => (
   <div className="prose prose-sm max-w-none dark:prose-invert prose-p:leading-relaxed prose-pre:bg-transparent prose-pre:p-0">
     <ReactMarkdown
@@ -227,12 +274,12 @@ const MarkdownContent: React.FC<{ content: string }> = ({ content }) => (
           return <CodeBlock className={className}>{children}</CodeBlock>;
         },
         img({ src, alt }) {
-          const rawSrc = src || '';
+          const rawSrc = (src || '').trim();
           const resolvedSrc =
             rawSrc.startsWith('file://')
-              ? api.mediaPreviewUrl(rawSrc.replace(/^file:\/\//, ''))
+              ? api.mediaPreviewUrl(safeDecodeLocalPath(rawSrc))
               : rawSrc.startsWith('/') && !rawSrc.startsWith('/api/')
-                ? api.mediaPreviewUrl(rawSrc)
+                ? api.mediaPreviewUrl(safeDecodeLocalPath(rawSrc))
                 : rawSrc;
           return (
             <img
@@ -642,11 +689,12 @@ export const ChatStream: React.FC = () => {
     }
 
     if (isUser) {
-      const wfMatch = matchSlashWorkflow(msg.content || '');
+      const { text: userText, attachments: userAttachments } = splitUserAttachments(msg.content || '');
+      const wfMatch = matchSlashWorkflow(userText);
       return (
         <div key={msg.id} className="flex justify-end">
           <div className="flex max-w-[82%] items-start gap-2.5">
-            <div className="ml-user-bubble rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm shadow-md">
+            <div className="ml-user-bubble rounded-2xl rounded-tr-sm px-4 py-2.5 text-sm shadow-md space-y-2">
               {wfMatch ? (
                 <div className="space-y-1.5">
                   <div className="inline-flex items-center gap-1.5 rounded-md bg-white/15 px-2 py-0.5 font-mono text-[11px] font-semibold">
@@ -657,8 +705,75 @@ export const ChatStream: React.FC = () => {
                     <div className="whitespace-pre-wrap leading-relaxed">{wfMatch.body}</div>
                   )}
                 </div>
-              ) : (
-                <div className="whitespace-pre-wrap leading-relaxed">{msg.content}</div>
+              ) : userText ? (
+                <div className="whitespace-pre-wrap leading-relaxed">{userText}</div>
+              ) : null}
+              {userAttachments.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  {userAttachments.map((att, idx) => {
+                    const ext = att.filename.toLowerCase();
+                    const isImg =
+                      att.mimeType.startsWith('image/') ||
+                      /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(ext);
+                    const isAudio =
+                      att.mimeType.startsWith('audio/') ||
+                      /\.(wav|mp3|m4a|ogg|flac|opus)$/i.test(ext);
+                    const isVideo =
+                      att.mimeType.startsWith('video/') ||
+                      /\.(mp4|webm|mov|mkv)$/i.test(ext);
+                    const url = api.mediaPreviewUrl(att.path);
+
+                    if (isImg) {
+                      return (
+                        <a
+                          key={`${att.path}_${idx}`}
+                          href={url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block overflow-hidden rounded-xl border border-white/20 bg-black/20"
+                          title={att.filename}
+                        >
+                          <img
+                            src={url}
+                            alt={att.filename}
+                            className="max-h-48 max-w-[240px] object-contain"
+                          />
+                        </a>
+                      );
+                    }
+                    if (isAudio) {
+                      return (
+                        <div
+                          key={`${att.path}_${idx}`}
+                          className="rounded-xl border border-white/20 bg-black/20 px-2.5 py-1.5 text-xs space-y-1 min-w-[220px]"
+                        >
+                          <div className="truncate font-mono text-[10.5px] opacity-90">{att.filename}</div>
+                          <audio controls preload="metadata" src={url} className="h-8 w-full" />
+                        </div>
+                      );
+                    }
+                    if (isVideo) {
+                      return (
+                        <video
+                          key={`${att.path}_${idx}`}
+                          controls
+                          preload="metadata"
+                          src={url}
+                          className="max-h-48 max-w-[260px] rounded-xl border border-white/20 bg-black"
+                        />
+                      );
+                    }
+                    return (
+                      <span
+                        key={`${att.path}_${idx}`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-1 font-mono text-[11px]"
+                        title={att.path}
+                      >
+                        {att.filename}
+                      </span>
+                    );
+                  })}
+                </div>
               )}
             </div>
             <div className="ml-accent-soft flex h-7 w-7 shrink-0 items-center justify-center rounded-full">
