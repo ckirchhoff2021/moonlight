@@ -35,6 +35,7 @@ import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import type { WorkspaceFilePreviewResp, WorkspaceTreeEntry } from '../lib/types';
 import { DiffViewer } from './DiffViewer';
+import { stripYamlFrontmatter } from './KBMarkdownView';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -300,7 +301,7 @@ const FilePreviewSurface: React.FC<FilePreviewSurfaceProps> = ({
                 remarkPlugins={[remarkGfm]}
                 rehypePlugins={[rehypeRaw, [rehypeSanitize, defaultSchema]]}
               >
-                {preview.content}
+                {stripYamlFrontmatter(preview.content)}
               </ReactMarkdown>
             </div>
           )

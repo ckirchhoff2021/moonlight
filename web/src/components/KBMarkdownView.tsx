@@ -44,10 +44,25 @@ const KB_SANITIZE_SCHEMA = {
   ),
 };
 
+const YAML_FRONTMATTER_RE = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+
+/** Strip leading Obsidian / Markdown YAML frontmatter so it is not rendered as raw body text. */
+export function stripYamlFrontmatter(md: string): string {
+  const match = YAML_FRONTMATTER_RE.exec(md);
+  if (!match) return md;
+  const body = match[1] || '';
+  // Guard against ordinary horizontal rules: valid frontmatter has at least one `key:` line
+  if (!/^[A-Za-z0-9_\-\u4e00-\u9fff]+\s*:/m.test(body)) {
+    return md;
+  }
+  return md.slice(match[0].length).replace(/^\r?\n+/, '');
+}
+
 /** Normalize Obsidian image embeds & wikilinks into clean Markdown before rendering. */
 function preprocessObsidianMarkdown(md: string): string {
+  const cleaned = stripYamlFrontmatter(md);
   // Split out fenced code blocks so we never mutate code or Mermaid syntax
-  const parts = md.split(/(```[\s\S]*?```)/g);
+  const parts = cleaned.split(/(```[\s\S]*?```)/g);
   return parts
     .map((part, idx) => {
       if (idx % 2 === 1) return part; // inside fenced code block
@@ -171,6 +186,32 @@ function extractPlainText(node: React.ReactNode): string {
   return '';
 }
 
+function stripCalloutHeaderFromFirstChild(first: React.ReactNode): React.ReactNode[] {
+  if (!React.isValidElement<{ children?: React.ReactNode }>(first)) {
+    return [];
+  }
+  const kids = React.Children.toArray(first.props.children);
+  const out: React.ReactNode[] = [];
+  let headerRemoved = false;
+  for (const kid of kids) {
+    if (!headerRemoved && typeof kid === 'string') {
+      const nlIdx = kid.indexOf('\n');
+      headerRemoved = true;
+      if (nlIdx >= 0) {
+        const after = kid.slice(nlIdx + 1);
+        if (after) out.push(after);
+      }
+      continue;
+    }
+    if (!headerRemoved) {
+      // Skip any non-string part belonging to the callout header line until newline
+      continue;
+    }
+    out.push(kid);
+  }
+  return out;
+}
+
 const KBBlockquote: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   const childArray = React.Children.toArray(children).filter(
     (c) => !(typeof c === 'string' && !c.trim()),
@@ -184,7 +225,7 @@ const KBBlockquote: React.FC<{ children?: React.ReactNode }> = ({ children }) =>
     const meta = CALLOUT_STYLES[kind] || CALLOUT_STYLES.note;
     const Icon = meta.icon;
     const title = calloutMatch[2]?.trim() || meta.label;
-    const firstLines = firstText.split('\n').slice(1).join('\n').trim();
+    const remainingFirstChildren = stripCalloutHeaderFromFirstChild(first);
     const rest = childArray.slice(1);
 
     return (
@@ -194,7 +235,7 @@ const KBBlockquote: React.FC<{ children?: React.ReactNode }> = ({ children }) =>
           <span>{title}</span>
         </div>
         <div className="text-[13px] leading-relaxed text-[var(--ml-text)] space-y-1.5 [&>p]:my-1">
-          {firstLines && <p>{firstLines}</p>}
+          {remainingFirstChildren.length > 0 && <p>{remainingFirstChildren}</p>}
           {rest}
         </div>
       </div>

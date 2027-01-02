@@ -514,18 +514,50 @@ export const KnowledgeMemoryPage: React.FC = () => {
                   )}
                 </div>
 
-                {noteFrontmatter && Object.keys(noteFrontmatter).length > 0 && (
-                  <div className="mb-5 flex flex-wrap gap-1.5">
-                    {Object.entries(noteFrontmatter).map(([k, v]) => (
-                      <span
-                        key={k}
-                        className="rounded-md border px-2 py-0.5 font-mono text-[10px] opacity-80 ml-subtle"
-                      >
-                        {k}: {Array.isArray(v) ? v.join(', ') : String(v)}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                {noteFrontmatter && Object.keys(noteFrontmatter).length > 0 && (() => {
+                  const rawTags = noteFrontmatter.tags;
+                  const tagList = Array.isArray(rawTags)
+                    ? rawTags.map((t) => String(t).trim()).filter(Boolean)
+                    : typeof rawTags === 'string' && rawTags.trim()
+                      ? rawTags.split(/[,，]/).map((t) => t.trim()).filter(Boolean)
+                      : [];
+                  const metaEntries = Object.entries(noteFrontmatter).filter(([k, v]) => {
+                    if (k === 'tags' || v === null || v === undefined || v === '') return false;
+                    if (k === 'title' && String(v).trim() === noteTitle.trim()) return false;
+                    return true;
+                  });
+                  if (metaEntries.length === 0 && tagList.length === 0) return null;
+                  return (
+                    <div className="mb-5 rounded-xl border p-3 ml-subtle space-y-2">
+                      {metaEntries.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]">
+                          {metaEntries.map(([k, v]) => (
+                            <div key={k} className="inline-flex items-center gap-1.5">
+                              <span className="font-mono text-[10px] uppercase tracking-wider opacity-50">
+                                {k}
+                              </span>
+                              <span className="font-medium opacity-90">
+                                {Array.isArray(v) ? v.join(', ') : String(v)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {tagList.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {tagList.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full px-2 py-0.5 text-[10.5px] font-medium ml-accent-soft"
+                            >
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {loadingNote ? (
                   <div className="py-10 text-center text-xs opacity-55">Loading note...</div>
