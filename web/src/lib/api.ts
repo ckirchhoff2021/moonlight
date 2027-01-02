@@ -1,6 +1,11 @@
 import type {
   ApprovalDecisionReq,
   AttachmentUploadResp,
+  AutomationDTO,
+  AutomationPresetDTO,
+  AutomationRunDTO,
+  AutomationWriteReq,
+  AutomationsListResp,
   CLIDTO,
   CapabilityTestReq,
   CapabilityTestResp,
@@ -498,4 +503,42 @@ export const api = {
       `/api/v1/evolution/proposals/${encodeURIComponent(id)}/${action}`,
       { method: 'POST' },
     ),
+
+  // Automations
+  listAutomations: (enabledOnly = false) =>
+    request<AutomationsListResp>(`/api/v1/automations${enabledOnly ? '?enabled_only=true' : ''}`),
+  listAutomationPresets: () =>
+    request<{ presets: AutomationPresetDTO[] }>('/api/v1/automations/presets'),
+  previewAutomationSchedule: (body: {
+    schedule_kind: 'cron' | 'interval' | 'once';
+    cron_expr?: string;
+    interval_minutes?: number | null;
+    run_at?: string | null;
+    count?: number;
+  }) =>
+    request<{ ok: boolean; schedule_label: string; next_runs: string[] }>('/api/v1/automations/preview', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createAutomation: (body: AutomationWriteReq) =>
+    request<AutomationDTO>('/api/v1/automations', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateAutomation: (id: string, patch: Partial<AutomationWriteReq>) =>
+    request<AutomationDTO>(`/api/v1/automations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteAutomation: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/automations/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  runAutomationNow: (id: string, wait = false) =>
+    request<{ ok: boolean; run: AutomationRunDTO }>(`/api/v1/automations/${encodeURIComponent(id)}/run`, {
+      method: 'POST',
+      body: JSON.stringify({ wait }),
+    }),
+  listAutomationRuns: (id: string, limit = 30) =>
+    request<AutomationRunDTO[]>(`/api/v1/automations/${encodeURIComponent(id)}/runs?limit=${limit}`),
 };

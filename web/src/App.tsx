@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { AppProvider, useApp } from './lib/store';
 import { Sidebar } from './components/Sidebar';
 import { ChatPage } from './pages/ChatPage';
+import { AutomationsPage } from './pages/AutomationsPage';
 import { CapabilitiesPage } from './pages/CapabilitiesPage';
 import { KnowledgeMemoryPage } from './pages/KnowledgeMemoryPage';
 import { EvolutionPage } from './pages/EvolutionPage';
@@ -54,6 +55,7 @@ const Shell: React.FC = () => {
         {page === 'capabilities' && <CapabilitiesPage />}
         {page === 'knowledge' && <KnowledgeMemoryPage />}
         {page === 'evolution' && <EvolutionPage />}
+        {page === 'automations' && <AutomationsPage />}
         {page === 'tasks' && <TasksPage />}
         {page === 'settings' && <SettingsPage />}
       </main>

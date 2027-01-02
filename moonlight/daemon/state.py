@@ -7,6 +7,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
+from moonlight.automations.scheduler import AutomationScheduler
 from moonlight.capabilities.skills import SkillsScanner
 from moonlight.capabilities.studios import StudiosManager
 from moonlight.capabilities.tester import CapabilityTester
@@ -125,6 +126,9 @@ class DaemonState:
 
         # Live capability test run registry
         self.capability_test_runs: dict[str, CapabilityTestRunState] = {}
+
+        # Scheduled automations engine
+        self.automation_scheduler = AutomationScheduler(lambda: self)
 
         # Background idle reaper task
         self.idle_reaper_task: asyncio.Task[Any] | None = None

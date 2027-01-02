@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   BookOpen,
+  CalendarClock,
   Check,
   ChevronDown,
   Cpu,
@@ -34,6 +35,7 @@ const NAV_ITEMS: Array<{ id: NavPage; label: string; icon: React.FC<{ className?
   { id: 'capabilities', label: 'Capabilities Hub', icon: Cpu },
   { id: 'knowledge', label: 'Knowledge & Memory', icon: BookOpen },
   { id: 'evolution', label: 'Evolution', icon: Sparkles },
+  { id: 'automations', label: 'Automations', icon: CalendarClock },
   { id: 'tasks', label: 'Tasks', icon: ListTodo },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];

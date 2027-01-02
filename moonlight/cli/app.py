@@ -63,6 +63,7 @@ config_app = typer.Typer(help="Inspect and update Moonlight configuration")
 kb_app = typer.Typer(help="Query and update mounted Obsidian knowledge bases")
 memory_app = typer.Typer(help="Inspect and manage multi-layer memories")
 evolve_app = typer.Typer(help="Trigger and govern L1/L2/L3 self-evolution proposals")
+automation_app = typer.Typer(help="Create, schedule, and run recurring or one-shot Automations")
 
 app.add_typer(daemon_app, name="daemon")
 app.add_typer(test_app, name="test")
@@ -74,6 +75,7 @@ app.add_typer(config_app, name="config")
 app.add_typer(kb_app, name="kb")
 app.add_typer(memory_app, name="memory")
 app.add_typer(evolve_app, name="evolve")
+app.add_typer(automation_app, name="automation")
 
 # Optional test injection hooks
 _TEST_APP_OVERRIDE: FastAPI | None = None
@@ -1094,6 +1096,129 @@ def evolve_reject(proposal_id: str, local: bool = typer.Option(False, "--local")
 def evolve_rollback(proposal_id: str, local: bool = typer.Option(False, "--local")) -> None:
     with _build_client(local=local) as client:
         res = client.act_on_proposal(proposal_id, "rollback")
+    _echo_json(res)
+
+
+# ------------------------------------------------------------------
+# Scheduled Automations
+# ------------------------------------------------------------------
+
+
+@automation_app.command("list")
+def automation_list(
+    enabled_only: bool = typer.Option(False, "--enabled-only"),
+    json_out: bool = typer.Option(False, "--json"),
+    local: bool = typer.Option(False, "--local"),
+) -> None:
+    """List scheduled automations and scheduler status."""
+    with _build_client(local=local) as client:
+        data = client.list_automations(enabled_only=enabled_only)
+    if json_out:
+        _echo_json(data)
+        return
+    items = data.get("automations") or []
+    if not items:
+        typer.echo("No automations configured yet. Use `moonlight automation create ...` or the Web UI.")
+        return
+    for item in items:
+        status_flag = "ON " if item.get("enabled") else "OFF"
+        typer.echo(
+            f"[{status_flag}] {item['id'][:8]}  {item['name']}  "
+            f"({item.get('schedule_label') or item.get('cron_expr')})  "
+            f"action={item['action_kind']}  runs={item.get('run_count', 0)}  "
+            f"next={item.get('next_run_at') or '-'}"
+        )
+
+
+@automation_app.command("create")
+def automation_create(
+    name: str = typer.Option(..., "--name", "-n", help="Automation name"),
+    prompt: str = typer.Option("", "--prompt", "-p", help="Prompt or instruction"),
+    cron: str = typer.Option("", "--cron", help="5-field cron expression (e.g. '0 9 * * *')"),
+    every_minutes: int | None = typer.Option(None, "--every-minutes", help="Repeat every N minutes"),
+    run_at: str | None = typer.Option(None, "--run-at", help="One-time ISO datetime (e.g. '2027-01-02T20:00:00')"),
+    action: str = typer.Option("agent_prompt", "--action", help="agent_prompt | cli_dispatch | capability_check"),
+    cli_name: str = typer.Option("", "--cli", help="CLI name when --action cli_dispatch"),
+    cwd: str = typer.Option(".", "--cwd", help="Workspace directory"),
+    mode: str = typer.Option("plan", "--mode", help="Permission mode: plan | accept-edits | auto"),
+    engine: str = typer.Option("deepagents", "--engine", help="Engine: deepagents | native"),
+    reuse_session: bool = typer.Option(False, "--reuse-session", help="Reuse the same session across runs"),
+    local: bool = typer.Option(False, "--local"),
+) -> None:
+    """Create a new scheduled automation."""
+    if run_at:
+        schedule_kind = "once"
+    elif every_minutes is not None:
+        schedule_kind = "interval"
+    else:
+        schedule_kind = "cron"
+        if not cron.strip():
+            typer.echo("Provide one of --cron, --every-minutes, or --run-at", err=True)
+            raise typer.Exit(code=2)
+
+    payload = {
+        "name": name,
+        "schedule_kind": schedule_kind,
+        "cron_expr": cron,
+        "interval_minutes": every_minutes,
+        "run_at": run_at,
+        "action_kind": action,
+        "prompt": prompt,
+        "cli_name": cli_name,
+        "cwd": str(Path(cwd).expanduser().resolve()),
+        "mode": mode,
+        "engine": engine,
+        "reuse_session": reuse_session,
+    }
+    with _build_client(local=local) as client:
+        res = client.create_automation(payload)
+    _echo_json(res)
+
+
+@automation_app.command("run")
+def automation_run(
+    automation_id: str,
+    wait: bool = typer.Option(True, "--wait/--no-wait", help="Wait for execution to complete"),
+    local: bool = typer.Option(False, "--local"),
+) -> None:
+    """Manually trigger an automation immediately."""
+    with _build_client(local=local) as client:
+        res = client.run_automation(automation_id, wait=wait)
+    _echo_json(res)
+
+
+@automation_app.command("toggle")
+def automation_toggle(
+    automation_id: str,
+    enable: bool = typer.Option(True, "--enable/--disable"),
+    local: bool = typer.Option(False, "--local"),
+) -> None:
+    """Enable or pause an automation."""
+    with _build_client(local=local) as client:
+        res = client.update_automation(automation_id, {"enabled": enable})
+    _echo_json(res)
+
+
+@automation_app.command("runs")
+def automation_runs(
+    automation_id: str,
+    limit: int = typer.Option(20, "--limit"),
+    local: bool = typer.Option(False, "--local"),
+) -> None:
+    """Show execution history for an automation."""
+    with _build_client(local=local) as client:
+        runs = client.list_automation_runs(automation_id, limit=limit)
+    _echo_json(runs)
+
+
+@automation_app.command("delete")
+def automation_delete(
+    automation_id: str,
+    local: bool = typer.Option(False, "--local"),
+) -> None:
+    """Delete an automation."""
+    with _build_client(local=local) as client:
+        res = client.delete_automation(automation_id)
     _echo_json(res)
 
 

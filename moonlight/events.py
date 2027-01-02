@@ -42,6 +42,10 @@ class EventType(str, Enum):
     ARTIFACT_CREATED = "artifact.created"
     SERVICE_STATUS_CHANGED = "service.status.changed"
 
+    AUTOMATION_RUN_STARTED = "automation.run.started"
+    AUTOMATION_RUN_COMPLETED = "automation.run.completed"
+    AUTOMATION_RUN_FAILED = "automation.run.failed"
+
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).isoformat()

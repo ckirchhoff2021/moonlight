@@ -17,6 +17,7 @@ export type NavPage =
   | 'capabilities'
   | 'knowledge'
   | 'evolution'
+  | 'automations'
   | 'tasks'
   | 'settings';
 
@@ -652,4 +653,103 @@ export interface WorkspaceFilePreviewResp {
   truncated: boolean;
   content: string | null;
   preview_url: string | null;
+}
+
+export type AutomationScheduleKind = 'cron' | 'interval' | 'once';
+export type AutomationActionKind = 'agent_prompt' | 'cli_dispatch' | 'capability_check';
+
+export interface AutomationDTO {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  schedule_kind: AutomationScheduleKind;
+  cron_expr: string;
+  interval_minutes: number | null;
+  run_at: string | null;
+  action_kind: AutomationActionKind;
+  prompt: string;
+  cwd: string;
+  engine: EngineKind;
+  mode: PermissionMode;
+  model_override: string | null;
+  cli_name: string;
+  cli_args: string[];
+  reuse_session: boolean;
+  session_id: string | null;
+  max_runs: number | null;
+  run_count: number;
+  last_run_at: string | null;
+  last_status: '' | 'running' | 'succeeded' | 'failed';
+  last_summary: string;
+  next_run_at: string | null;
+  schedule_label?: string;
+  is_running_now?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutomationRunDTO {
+  id: string;
+  automation_id: string;
+  trigger: 'schedule' | 'manual';
+  status: 'running' | 'succeeded' | 'failed';
+  session_id: string | null;
+  task_id: string | null;
+  summary: string;
+  error: string;
+  duration_ms: number;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface AutomationPresetDTO {
+  id: string;
+  name: string;
+  description: string;
+  schedule_kind: AutomationScheduleKind;
+  cron_expr?: string;
+  interval_minutes?: number | null;
+  run_at?: string | null;
+  schedule_label?: string;
+  action_kind: AutomationActionKind;
+  prompt: string;
+  cli_name?: string;
+  cwd: string;
+  engine: EngineKind;
+  mode: PermissionMode;
+  reuse_session?: boolean;
+}
+
+export interface AutomationSchedulerStatus {
+  running: boolean;
+  poll_interval_sec: number;
+  started_at: string | null;
+  active_run_ids: string[];
+}
+
+export interface AutomationsListResp {
+  scheduler: AutomationSchedulerStatus;
+  automations: AutomationDTO[];
+  recent_runs: AutomationRunDTO[];
+}
+
+export interface AutomationWriteReq {
+  name: string;
+  description?: string;
+  enabled?: boolean;
+  schedule_kind: AutomationScheduleKind;
+  cron_expr?: string;
+  interval_minutes?: number | null;
+  run_at?: string | null;
+  action_kind: AutomationActionKind;
+  prompt?: string;
+  cwd?: string;
+  engine?: EngineKind;
+  mode?: PermissionMode;
+  model_override?: string | null;
+  cli_name?: string;
+  cli_args?: string[];
+  reuse_session?: boolean;
+  max_runs?: number | null;
 }

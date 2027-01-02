@@ -226,8 +226,16 @@ def test_storage_concurrent_multithread_wal_and_idempotent_reconcile(tmp_path: P
         s2.create_approval(sess.id, tool_name="run_shell", command_preview="curl x")
         first = s1.reconcile_stale_state()
         second = s2.reconcile_stale_state()
-        assert first == {"tasks_reconciled": 1, "approvals_reconciled": 1}
-        assert second == {"tasks_reconciled": 0, "approvals_reconciled": 0}
+        assert first == {
+            "tasks_reconciled": 1,
+            "approvals_reconciled": 1,
+            "automation_runs_reconciled": 0,
+        }
+        assert second == {
+            "tasks_reconciled": 0,
+            "approvals_reconciled": 0,
+            "automation_runs_reconciled": 0,
+        }
     finally:
         s1.close()
         s2.close()

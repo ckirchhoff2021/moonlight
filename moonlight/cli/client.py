@@ -647,3 +647,32 @@ class DaemonClient:
 
     def act_on_proposal(self, proposal_id: str, action: str) -> dict[str, Any]:
         return self._request("POST", f"/api/v1/evolution/proposals/{proposal_id}/{action}")
+
+    # Automations
+
+    def list_automations(self, *, enabled_only: bool = False) -> dict[str, Any]:
+        params = {"enabled_only": "true"} if enabled_only else {}
+        return self._request("GET", "/api/v1/automations", params=params)
+
+    def create_automation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", "/api/v1/automations", json=payload)
+
+    def update_automation(self, automation_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        return self._request("PATCH", f"/api/v1/automations/{automation_id}", json=patch)
+
+    def delete_automation(self, automation_id: str) -> dict[str, Any]:
+        return self._request("DELETE", f"/api/v1/automations/{automation_id}")
+
+    def run_automation(self, automation_id: str, *, wait: bool = False) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/api/v1/automations/{automation_id}/run",
+            json={"wait": wait},
+        )
+
+    def list_automation_runs(self, automation_id: str, *, limit: int = 30) -> list[dict[str, Any]]:
+        return self._request(
+            "GET",
+            f"/api/v1/automations/{automation_id}/runs",
+            params={"limit": limit},
+        )

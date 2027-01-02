@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from moonlight.config import ensure_home_dirs, get_repo_root
 from moonlight.daemon.routes import (
+    automations,
     capabilities,
     dispatch,
     evolution,
@@ -57,9 +58,12 @@ def create_app(
                     st.supervisor.idle_reaper_loop(),
                     name="moonlight-idle-reaper",
                 )
+            st.automation_scheduler.start()
         try:
             yield
         finally:
+            await st.automation_scheduler.stop()
+
             if st.idle_reaper_task is not None:
                 st.idle_reaper_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -124,6 +128,7 @@ def create_app(
     app.include_router(capabilities.router)
     app.include_router(knowledge_memory.router)
     app.include_router(evolution.router)
+    app.include_router(automations.router)
     app.include_router(openai_compat.router)
 
     # Static Web UI hosting (web/dist)

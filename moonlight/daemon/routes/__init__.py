@@ -1,6 +1,7 @@
 """FastAPI route modules for the Moonlight Daemon."""
 
 from moonlight.daemon.routes import (
+    automations,
     capabilities,
     dispatch,
     evolution,
@@ -13,6 +14,7 @@ from moonlight.daemon.routes import (
 )
 
 __all__ = [
+    "automations",
     "capabilities",
     "dispatch",
     "evolution",

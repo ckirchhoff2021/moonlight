@@ -20,6 +20,9 @@ ApprovalStatus = Literal["pending", "allow_once", "allow_session", "deny"]
 TaskStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 ProposalTier = Literal["L1", "L2", "L3"]
 ProposalStatus = Literal["pending", "approved", "rejected", "rolled_back"]
+AutomationScheduleKind = Literal["cron", "interval", "once"]
+AutomationActionKind = Literal["agent_prompt", "cli_dispatch", "capability_check"]
+AutomationRunStatus = Literal["running", "succeeded", "failed"]
 
 
 def _utc_now() -> str:
@@ -166,6 +169,49 @@ class EvolutionProposalRecord(BaseModel):
     snapshot_path: str = ""
     created_at: str
     resolved_at: str | None = None
+
+
+class AutomationRecord(BaseModel):
+    id: str
+    name: str
+    description: str = ""
+    enabled: bool = True
+    schedule_kind: AutomationScheduleKind = "cron"
+    cron_expr: str = ""
+    interval_minutes: int | None = None
+    run_at: str | None = None
+    action_kind: AutomationActionKind = "agent_prompt"
+    prompt: str = ""
+    cwd: str = "."
+    engine: str = "deepagents"
+    mode: str = "accept-edits"
+    model_override: str | None = None
+    cli_name: str = ""
+    cli_args: list[str] = Field(default_factory=list)
+    reuse_session: bool = False
+    session_id: str | None = None
+    max_runs: int | None = None
+    run_count: int = 0
+    last_run_at: str | None = None
+    last_status: str = ""
+    last_summary: str = ""
+    next_run_at: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class AutomationRunRecord(BaseModel):
+    id: str
+    automation_id: str
+    trigger: Literal["schedule", "manual"] = "schedule"
+    status: AutomationRunStatus = "running"
+    session_id: str | None = None
+    task_id: str | None = None
+    summary: str = ""
+    error: str = ""
+    duration_ms: int = 0
+    started_at: str
+    finished_at: str | None = None
 
 
 class Storage:
@@ -1254,11 +1300,313 @@ class Storage:
         )
 
     # ------------------------------------------------------------------
+    # Automations & Runs
+    # ------------------------------------------------------------------
+
+    def create_automation(
+        self,
+        *,
+        automation_id: str | None = None,
+        name: str,
+        description: str = "",
+        enabled: bool = True,
+        schedule_kind: AutomationScheduleKind = "cron",
+        cron_expr: str = "",
+        interval_minutes: int | None = None,
+        run_at: str | None = None,
+        action_kind: AutomationActionKind = "agent_prompt",
+        prompt: str = "",
+        cwd: str = ".",
+        engine: str = "deepagents",
+        mode: str = "accept-edits",
+        model_override: str | None = None,
+        cli_name: str = "",
+        cli_args: list[str] | None = None,
+        reuse_session: bool = False,
+        session_id: str | None = None,
+        max_runs: int | None = None,
+        next_run_at: str | None = None,
+    ) -> AutomationRecord:
+        aid = automation_id or _new_id()
+        now = _utc_now()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO automations (
+                    id, name, description, enabled, schedule_kind, cron_expr,
+                    interval_minutes, run_at, action_kind, prompt, cwd, engine, mode,
+                    model_override, cli_name, cli_args_json, reuse_session, session_id,
+                    max_runs, run_count, last_run_at, last_status, last_summary,
+                    next_run_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, '', '', ?, ?, ?)
+                """,
+                (
+                    aid,
+                    self._redact(name),
+                    self._redact(description),
+                    1 if enabled else 0,
+                    schedule_kind,
+                    cron_expr.strip(),
+                    interval_minutes,
+                    run_at,
+                    action_kind,
+                    self._redact(prompt),
+                    cwd,
+                    engine,
+                    mode,
+                    model_override,
+                    cli_name.strip(),
+                    self._redact_json(cli_args or []),
+                    1 if reuse_session else 0,
+                    session_id,
+                    max_runs,
+                    next_run_at,
+                    now,
+                    now,
+                ),
+            )
+            self._conn.commit()
+        rec = self.get_automation(aid)
+        assert rec is not None
+        return rec
+
+    def get_automation(self, automation_id: str) -> AutomationRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM automations WHERE id = ?", (automation_id,)
+            ).fetchone()
+        return self._row_to_automation(row) if row else None
+
+    def list_automations(self, *, enabled_only: bool = False) -> list[AutomationRecord]:
+        sql = "SELECT * FROM automations"
+        if enabled_only:
+            sql += " WHERE enabled = 1"
+        sql += " ORDER BY enabled DESC, updated_at DESC"
+        with self._lock:
+            rows = self._conn.execute(sql).fetchall()
+        return [self._row_to_automation(r) for r in rows]
+
+    def update_automation(
+        self,
+        automation_id: str,
+        **fields: Any,
+    ) -> AutomationRecord | None:
+        allowed_cols = {
+            "name",
+            "description",
+            "enabled",
+            "schedule_kind",
+            "cron_expr",
+            "interval_minutes",
+            "run_at",
+            "action_kind",
+            "prompt",
+            "cwd",
+            "engine",
+            "mode",
+            "model_override",
+            "cli_name",
+            "cli_args",
+            "reuse_session",
+            "session_id",
+            "max_runs",
+            "run_count",
+            "last_run_at",
+            "last_status",
+            "last_summary",
+            "next_run_at",
+        }
+        sets: list[str] = []
+        params: list[Any] = []
+        for k, v in fields.items():
+            if k not in allowed_cols:
+                continue
+            if k == "cli_args":
+                sets.append("cli_args_json = ?")
+                params.append(self._redact_json(v or []))
+            elif k in {"enabled", "reuse_session"}:
+                sets.append(f"{k} = ?")
+                params.append(1 if v else 0)
+            elif k in {"name", "description", "prompt", "last_summary"} and isinstance(v, str):
+                sets.append(f"{k} = ?")
+                params.append(self._redact(v))
+            else:
+                sets.append(f"{k} = ?")
+                params.append(v)
+        if not sets:
+            return self.get_automation(automation_id)
+        sets.append("updated_at = ?")
+        params.append(_utc_now())
+        params.append(automation_id)
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE automations SET {', '.join(sets)} WHERE id = ?",
+                params,
+            )
+            self._conn.commit()
+        return self.get_automation(automation_id)
+
+    def delete_automation(self, automation_id: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM automations WHERE id = ?", (automation_id,)
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def create_automation_run(
+        self,
+        *,
+        automation_id: str,
+        trigger: Literal["schedule", "manual"] = "schedule",
+        run_id: str | None = None,
+        session_id: str | None = None,
+        task_id: str | None = None,
+    ) -> AutomationRunRecord:
+        rid = run_id or _new_id()
+        now = _utc_now()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO automation_runs (
+                    id, automation_id, trigger, status, session_id, task_id,
+                    summary, error, duration_ms, started_at, finished_at
+                ) VALUES (?, ?, ?, 'running', ?, ?, '', '', 0, ?, NULL)
+                """,
+                (rid, automation_id, trigger, session_id, task_id, now),
+            )
+            self._conn.commit()
+        rec = self.get_automation_run(rid)
+        assert rec is not None
+        return rec
+
+    def get_automation_run(self, run_id: str) -> AutomationRunRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM automation_runs WHERE id = ?", (run_id,)
+            ).fetchone()
+        return self._row_to_automation_run(row) if row else None
+
+    def finish_automation_run(
+        self,
+        run_id: str,
+        *,
+        status: AutomationRunStatus,
+        summary: str = "",
+        error: str = "",
+        duration_ms: int = 0,
+        session_id: str | None = None,
+        task_id: str | None = None,
+    ) -> AutomationRunRecord | None:
+        now = _utc_now()
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE automation_runs
+                SET status = ?,
+                    summary = ?,
+                    error = ?,
+                    duration_ms = ?,
+                    session_id = COALESCE(?, session_id),
+                    task_id = COALESCE(?, task_id),
+                    finished_at = ?
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    self._redact(summary),
+                    self._redact(error),
+                    max(0, int(duration_ms)),
+                    session_id,
+                    task_id,
+                    now,
+                    run_id,
+                ),
+            )
+            self._conn.commit()
+        return self.get_automation_run(run_id)
+
+    def list_automation_runs(
+        self,
+        automation_id: str | None = None,
+        *,
+        limit: int = 30,
+    ) -> list[AutomationRunRecord]:
+        with self._lock:
+            if automation_id is not None:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM automation_runs
+                    WHERE automation_id = ?
+                    ORDER BY started_at DESC
+                    LIMIT ?
+                    """,
+                    (automation_id, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM automation_runs
+                    ORDER BY started_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+        return [self._row_to_automation_run(r) for r in rows]
+
+    @staticmethod
+    def _row_to_automation(row: sqlite3.Row) -> AutomationRecord:
+        return AutomationRecord(
+            id=row["id"],
+            name=row["name"],
+            description=row["description"],
+            enabled=bool(row["enabled"]),
+            schedule_kind=row["schedule_kind"],
+            cron_expr=row["cron_expr"],
+            interval_minutes=row["interval_minutes"],
+            run_at=row["run_at"],
+            action_kind=row["action_kind"],
+            prompt=row["prompt"],
+            cwd=row["cwd"],
+            engine=row["engine"],
+            mode=row["mode"],
+            model_override=row["model_override"],
+            cli_name=row["cli_name"],
+            cli_args=_json_loads(row["cli_args_json"], []),
+            reuse_session=bool(row["reuse_session"]),
+            session_id=row["session_id"],
+            max_runs=row["max_runs"],
+            run_count=int(row["run_count"] or 0),
+            last_run_at=row["last_run_at"],
+            last_status=row["last_status"] or "",
+            last_summary=row["last_summary"] or "",
+            next_run_at=row["next_run_at"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+        )
+
+    @staticmethod
+    def _row_to_automation_run(row: sqlite3.Row) -> AutomationRunRecord:
+        return AutomationRunRecord(
+            id=row["id"],
+            automation_id=row["automation_id"],
+            trigger=row["trigger"],
+            status=row["status"],
+            session_id=row["session_id"],
+            task_id=row["task_id"],
+            summary=row["summary"] or "",
+            error=row["error"] or "",
+            duration_ms=int(row["duration_ms"] or 0),
+            started_at=row["started_at"],
+            finished_at=row["finished_at"],
+        )
+
+    # ------------------------------------------------------------------
     # Crash Reconciliation
     # ------------------------------------------------------------------
 
     def reconcile_stale_state(self) -> dict[str, int]:
-        """Mark leftover queued/running tasks as failed and pending approvals as deny."""
+        """Mark leftover queued/running tasks, approvals, and automation runs as resolved."""
         now = _utc_now()
         with self._lock:
             task_cur = self._conn.execute(
@@ -1287,8 +1635,29 @@ class Storage:
                 """,
                 (now,),
             )
+            auto_run_cur = self._conn.execute(
+                """
+                UPDATE automation_runs
+                SET status = 'failed',
+                    error = CASE
+                        WHEN error = '' THEN 'Interrupted by daemon restart'
+                        ELSE error
+                    END,
+                    finished_at = ?
+                WHERE status = 'running'
+                """,
+                (now,),
+            )
+            self._conn.execute(
+                """
+                UPDATE automations
+                SET last_status = 'failed'
+                WHERE last_status = 'running'
+                """
+            )
             self._conn.commit()
             return {
                 "tasks_reconciled": task_cur.rowcount,
                 "approvals_reconciled": approval_cur.rowcount,
+                "automation_runs_reconciled": auto_run_cur.rowcount,
             }

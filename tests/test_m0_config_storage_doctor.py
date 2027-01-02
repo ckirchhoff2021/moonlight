@@ -360,7 +360,7 @@ def test_event_bus_and_envelope() -> None:
             assert parsed["session_id"] == "s1"
 
     asyncio.run(_run())
-    assert len(EventType) == 18
+    assert len(EventType) == 21
 
 
 def test_doctor_all_7_groups_readonly_and_masked(

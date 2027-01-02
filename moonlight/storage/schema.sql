@@ -148,3 +148,50 @@ CREATE TABLE IF NOT EXISTS evolution_proposals (
 );
 
 CREATE INDEX IF NOT EXISTS idx_proposals_status ON evolution_proposals(tier, status, created_at);
+
+CREATE TABLE IF NOT EXISTS automations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    schedule_kind TEXT NOT NULL DEFAULT 'cron',
+    cron_expr TEXT NOT NULL DEFAULT '',
+    interval_minutes INTEGER,
+    run_at TEXT,
+    action_kind TEXT NOT NULL DEFAULT 'agent_prompt',
+    prompt TEXT NOT NULL DEFAULT '',
+    cwd TEXT NOT NULL DEFAULT '.',
+    engine TEXT NOT NULL DEFAULT 'deepagents',
+    mode TEXT NOT NULL DEFAULT 'accept-edits',
+    model_override TEXT,
+    cli_name TEXT NOT NULL DEFAULT '',
+    cli_args_json TEXT NOT NULL DEFAULT '[]',
+    reuse_session INTEGER NOT NULL DEFAULT 0,
+    session_id TEXT,
+    max_runs INTEGER,
+    run_count INTEGER NOT NULL DEFAULT 0,
+    last_run_at TEXT,
+    last_status TEXT NOT NULL DEFAULT '',
+    last_summary TEXT NOT NULL DEFAULT '',
+    next_run_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_automations_enabled_next ON automations(enabled, next_run_at);
+
+CREATE TABLE IF NOT EXISTS automation_runs (
+    id TEXT PRIMARY KEY,
+    automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+    trigger TEXT NOT NULL DEFAULT 'schedule',
+    status TEXT NOT NULL DEFAULT 'running',
+    session_id TEXT,
+    task_id TEXT,
+    summary TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_automation_runs_auto ON automation_runs(automation_id, started_at DESC);
