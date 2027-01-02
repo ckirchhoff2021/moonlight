@@ -37,8 +37,8 @@ import { matchSlashWorkflow } from '../lib/workflows';
 import { ArtifactPreview, MermaidBlock } from './ArtifactPreview';
 import { DiffViewer } from './DiffViewer';
 
-const LOCAL_MEDIA_PATH_RE =
-  /(\/[^\s`"'<>()[\]{},;]+?\.(?:png|jpe?g|webp|gif|svg|bmp|wav|mp3|m4a|ogg|flac|mp4|webm|mov))\b/gi;
+const MEDIA_TOKEN_SPLIT_RE = /[\s`"'<>()[\]{},;]+/;
+const MAX_MEDIA_PATH_TOKEN_LEN = 512;
 
 function classifyMediaExt(filePath: string): 'image' | 'audio' | 'video' | null {
   const lower = filePath.toLowerCase();
@@ -56,16 +56,17 @@ function extractInlineMediaPaths(
   const blobs: string[] = [];
   if (content) blobs.push(content);
   for (const tc of toolCalls || []) {
-    if (tc.output) blobs.push(tc.output);
+    if (tc.output) blobs.push(tc.output.length > 65536 ? tc.output.slice(0, 65536) : tc.output);
   }
   const seen = new Set<string>(existingArtifactPaths);
   const out: Array<{ path: string; kind: 'image' | 'audio' | 'video' }> = [];
   for (const blob of blobs) {
-    LOCAL_MEDIA_PATH_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = LOCAL_MEDIA_PATH_RE.exec(blob)) !== null) {
-      const p = m[1];
-      if (!p || seen.has(p)) continue;
+    // Linear-time tokenization (immune to regex backtracking on base64 / long outputs)
+    for (const rawToken of blob.split(MEDIA_TOKEN_SPLIT_RE)) {
+      if (!rawToken || rawToken.length > MAX_MEDIA_PATH_TOKEN_LEN || rawToken[0] !== '/') continue;
+      if (rawToken.includes(';base64,') || rawToken.includes('://')) continue;
+      const p = rawToken.replace(/[.!?。，、；：！？]+$/, '');
+      if (!p || p.length < 4 || seen.has(p)) continue;
       const kind = classifyMediaExt(p);
       if (!kind) continue;
       seen.add(p);
@@ -325,8 +326,11 @@ const ThinkingFoldout: React.FC<{ thinking: string; defaultOpen?: boolean }> = (
   );
 };
 
+const MAX_TOOL_OUTPUT_PREVIEW_CHARS = 12_000;
+
 const ToolTimelineCard: React.FC<{ tool: ToolCallRecord }> = ({ tool }) => {
   const [expanded, setExpanded] = useState(Boolean(tool.diff || tool.error || tool.status === 'running'));
+  const [showFullOutput, setShowFullOutput] = useState(false);
   const status = tool.status || 'completed';
 
   const badge =
@@ -383,11 +387,26 @@ const ToolTimelineCard: React.FC<{ tool: ToolCallRecord }> = ({ tool }) => {
 
           {tool.output && (
             <div>
-              <div className="mb-1 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                <Terminal className="h-3 w-3" /> Output
+              <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                <span className="flex items-center gap-1">
+                  <Terminal className="h-3 w-3" /> Output
+                </span>
+                {tool.output.length > MAX_TOOL_OUTPUT_PREVIEW_CHARS && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFullOutput((v) => !v)}
+                    className="rounded px-1.5 py-0.5 text-[10px] font-medium normal-case text-indigo-400 hover:bg-indigo-500/10"
+                  >
+                    {showFullOutput
+                      ? 'Collapse output'
+                      : `Show full (${tool.output.length.toLocaleString()} chars)`}
+                  </button>
+                )}
               </div>
               <pre className="max-h-56 overflow-auto rounded-lg border bg-slate-950 p-2.5 font-mono text-[11px] text-slate-200 whitespace-pre-wrap">
-                {tool.output}
+                {showFullOutput || tool.output.length <= MAX_TOOL_OUTPUT_PREVIEW_CHARS
+                  ? tool.output
+                  : `${tool.output.slice(0, MAX_TOOL_OUTPUT_PREVIEW_CHARS)}\n\n... [${(tool.output.length - MAX_TOOL_OUTPUT_PREVIEW_CHARS).toLocaleString()} more chars hidden to keep UI responsive]`}
               </pre>
             </div>
           )}

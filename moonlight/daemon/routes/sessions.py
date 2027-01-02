@@ -35,6 +35,7 @@ from moonlight.runtime.approval import ApprovalFSM
 from moonlight.runtime.compact import compact_messages
 from moonlight.runtime.context_meter import (
     compute_session_context_stats,
+    sanitize_base64_for_display,
     slice_active_context_messages,
 )
 from moonlight.runtime.engine import ApprovalDecision, TurnContext
@@ -71,6 +72,16 @@ def _effective_session_model(state: DaemonState, session: SessionRecord) -> str:
     return ""
 
 
+def _resolve_provider_context_window(state: DaemonState, model_spec: str) -> int | None:
+    if not model_spec:
+        return None
+    pid = model_spec.split("/", 1)[0].strip() if "/" in model_spec else model_spec.strip()
+    prov = state.config.providers.get(pid)
+    if prov is not None and prov.context_window:
+        return prov.context_window
+    return None
+
+
 def _compute_session_context(
     state: DaemonState,
     session: SessionRecord,
@@ -79,11 +90,14 @@ def _compute_session_context(
     msg_list = messages if messages is not None else state.storage.list_messages(session.id)
     session_cwd = Path(session.cwd).expanduser() if session.cwd else Path.cwd()
     sys_prompt = _build_session_system_prompt(state, session_cwd)
+    eff_model = _effective_session_model(state, session)
+    ctx_override = _resolve_provider_context_window(state, eff_model)
     return compute_session_context_stats(
         msg_list,
         system_prompt=sys_prompt,
-        model_id=_effective_session_model(state, session),
+        model_id=eff_model,
         cumulative_tokens=session.token_usage,
+        context_limit_override=ctx_override,
     )
 
 
@@ -189,7 +203,8 @@ def _record_tool_in_map(
     if event.type == EventType.TOOL_STARTED:
         entry["status"] = "running"
     elif event.type == EventType.TOOL_OUTPUT_DELTA:
-        entry["output"] = str(entry.get("output") or "") + str(d.get("delta") or d.get("output") or "")
+        combined = str(entry.get("output") or "") + str(d.get("delta") or d.get("output") or "")
+        entry["output"] = sanitize_base64_for_display(combined)
     elif event.type == EventType.TOOL_APPROVAL_REQUIRED:
         entry["status"] = "approval_required"
     elif event.type == EventType.TOOL_APPROVED:
@@ -200,7 +215,7 @@ def _record_tool_in_map(
     elif event.type == EventType.TOOL_COMPLETED:
         entry["status"] = "completed" if d.get("ok", True) else "failed"
         if "output" in d and d["output"] is not None:
-            entry["output"] = d["output"]
+            entry["output"] = sanitize_base64_for_display(str(d["output"]))
         if d.get("diff"):
             entry["diff"] = d["diff"]
         if d.get("error"):
@@ -871,6 +886,12 @@ async def get_session(request: Request, session_id: str) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=f"Session not found: {session_id}")
     msg_records = state.storage.list_messages(session_id)
     messages = [m.model_dump(mode="json") for m in msg_records]
+    for msg in messages:
+        for tc in msg.get("tool_calls") or []:
+            if isinstance(tc, dict) and isinstance(tc.get("output"), str):
+                out_str = tc["output"]
+                if len(out_str) > 32_768 or ";base64," in out_str or "'base64':" in out_str or '"base64":' in out_str:
+                    tc["output"] = sanitize_base64_for_display(out_str)
     artifacts = [
         a.model_dump(mode="json") for a in state.storage.list_artifacts(session_id=session_id)
     ]

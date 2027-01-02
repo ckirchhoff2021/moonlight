@@ -139,7 +139,16 @@ export const ChatPage: React.FC = () => {
   const ctxLimit = contextStats?.context_limit ?? 128000;
   const ctxPct = contextStats?.usage_pct ?? Math.min(100, Math.round((ctxTokens / Math.max(1, ctxLimit)) * 1000) / 10);
   const ctxStatus = contextStats?.status ?? (ctxPct >= 80 ? 'critical' : ctxPct >= 65 ? 'warning' : 'ok');
-  const formatK = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `${n}`);
+  const formatK = (n: number) => {
+    if (n >= 1_000_000) {
+      const m = n / 1_000_000;
+      return `${Number.isInteger(m) ? m.toFixed(0) : m.toFixed(1)}M`;
+    }
+    if (n >= 1000) {
+      return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+    }
+    return `${n}`;
+  };
 
   const activeModelDisplay = useMemo(() => {
     const envMatch = envModelOptions.find((o) => o.value === effectiveModel);

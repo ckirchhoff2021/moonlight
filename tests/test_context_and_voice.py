@@ -13,7 +13,10 @@ from moonlight.runtime.context_meter import (
     compute_session_context_stats,
     estimate_text_tokens,
     infer_context_limit,
+    parse_context_window_value,
+    sanitize_base64_for_display,
     slice_active_context_messages,
+    summarize_tool_content_for_display,
 )
 from moonlight.services.direct_invoke import DirectInvokeResponse
 
@@ -23,8 +26,15 @@ def test_context_meter_estimation_and_compact_slicing() -> None:
     assert estimate_text_tokens("hello world!") >= 3
     assert estimate_text_tokens("你好世界，测试中文上下文长度估算") >= 10
     assert infer_context_limit("local_qwen/qwen35-4b") == 32_768
-    assert infer_context_limit("gemini/gemini-2.5-pro") == 200_000
+    assert infer_context_limit("gemini/gemini-2.5-pro") == 1_000_000
+    assert infer_context_limit("env_seed_2_1/ep-20260624155152-b6dlx") == 1_000_000
+    assert infer_context_limit("env_deepseek_v4_pro/ep-20260902105450-86mfk") == 1_000_000
+    assert infer_context_limit("env_kimi_k3_pro/ep-20261030150433-xsjb8") == 1_000_000
+    assert infer_context_limit("anthropic/claude-sonnet-4") == 200_000
     assert infer_context_limit("deepseek/deepseek-chat") == 128_000
+    assert parse_context_window_value("1M") == 1_000_000
+    assert parse_context_window_value("256K") == 256_000
+    assert parse_context_window_value("1000000") == 1_000_000
 
     # Long conversation hitting critical threshold for a 32K local model
     long_chunk = "测试上下文内容 " * 900  # ~4800 tokens per message
@@ -256,4 +266,64 @@ def test_failed_turn_preserves_tool_logs_and_chinese_media_preview_decodes(tmp_p
         assert len(asst_msg["tool_calls"]) == 1
         assert asst_msg["tool_calls"][0]["status"] == "failed"
         assert "step 1 ok" in asst_msg["tool_calls"][0]["output"]
+
+
+def test_multimodal_base64_tool_output_no_redos_no_token_explosion(tmp_path: Path) -> None:
+    """Verify multi-MB base64 image tool outputs never trigger regex ReDoS or 1M+ fake token alerts."""
+    import time
+
+    from moonlight.dispatch.parsers import extract_artifacts_from_text
+
+    # Synthetic 3MB JPEG-like base64 with thousands of '/' characters (previously catastrophic ReDoS)
+    fake_b64 = ("/9j/4AAQSkZJRgABAQEBLAEsAAD/6/36SlAAAQAAAAEAAd1oanVtYg" * 60_000)
+    assert len(fake_b64) > 3_000_000
+
+    # 1. Multimodal ToolMessage content list summarizes cleanly without persisting base64
+    summary = summarize_tool_content_for_display(
+        [{"type": "image", "base64": fake_b64, "mime_type": "image/jpeg"}]
+    )
+    assert len(summary) < 200
+    assert "base64 omitted" in summary
+    assert "/9j/4AAQ" not in summary
+
+    # 2. Legacy stringified base64 is stripped & capped cleanly
+    raw_legacy = f"[{{'type': 'image', 'base64': '{fake_b64}', 'mime_type': 'image/jpeg'}}]"
+    cleaned = sanitize_base64_for_display(raw_legacy)
+    assert len(cleaned) < 200
+    assert "base64 omitted" in cleaned
+
+    # 3. Context meter does NOT count legacy base64 as ~800k text tokens (counts as ~1024 vision tokens)
+    stats = compute_session_context_stats(
+        [
+            {"role": "user", "content": "Make an ID photo from this portrait."},
+            {
+                "role": "assistant",
+                "content": "Done!",
+                "tool_calls": [
+                    {"tool_name": "read_file", "status": "completed", "output": raw_legacy}
+                ],
+            },
+        ],
+        system_prompt="You are Moonlight.",
+        model_id="env_seed_2_1/ep-20260624155152-b6dlx",
+    )
+    assert stats["context_limit"] == 1_000_000
+    assert stats["context_tokens"] < 5_000
+    assert stats["status"] == "ok"
+    assert stats["should_compact"] is False
+
+    # 4. Artifact extractor runs in milliseconds on 3MB+ base64 (zero ReDoS) and still finds real paths
+    out_file = tmp_path / "photo_01.jpg"
+    out_file.write_bytes(b"\xff\xd8\xff\xe0")
+    t0 = time.perf_counter()
+    found = extract_artifacts_from_text(
+        f"Saved output to {out_file}\n{raw_legacy}",
+        base_cwd=tmp_path,
+        existing_only=True,
+    )
+    elapsed_sec = time.perf_counter() - t0
+    assert elapsed_sec < 0.25, f"extract_artifacts_from_text took {elapsed_sec:.2f}s (possible ReDoS)"
+    assert len(found) == 1
+    assert found[0].path == str(out_file.resolve())
+
 

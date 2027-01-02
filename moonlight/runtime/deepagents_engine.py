@@ -18,6 +18,7 @@ from langgraph.types import Command, interrupt
 from moonlight.config import MoonlightConfig, MoonlightPaths, redact_secrets
 from moonlight.events import EventBus, EventType, MoonlightEvent
 from moonlight.runtime.approval import ApprovalFSM
+from moonlight.runtime.context_meter import summarize_tool_content_for_display
 from moonlight.runtime.engine import ApprovalDecision, EngineId, TurnContext
 from moonlight.runtime.router import (
     AllRoutesFailedError,
@@ -433,6 +434,12 @@ class DeepAgentsEngine:
                     proposed_call_ids: set[str] = set()
                     prior_msg_ids: set[str] = set()
                     prior_tool_call_ids: set[str] = set()
+                    usage_counted_msg_ids: set[str] = set()
+                    turn_usage: dict[str, int] = {
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "total_tokens": 0,
+                    }
                     final_text_parts: list[str] = []
                     interrupted = False
 
@@ -585,6 +592,31 @@ class DeepAgentsEngine:
                                             msg_id = str(getattr(msg, "id", "") or "")
                                             if msg_id and msg_id in prior_msg_ids:
                                                 continue
+                                            # Accumulate real LLM usage metadata once per AIMessage
+                                            usage_key = msg_id or f"ai_{id(msg)}"
+                                            if usage_key not in usage_counted_msg_ids:
+                                                usage_meta = getattr(msg, "usage_metadata", None)
+                                                if isinstance(usage_meta, dict):
+                                                    inp = int(usage_meta.get("input_tokens") or 0)
+                                                    out = int(usage_meta.get("output_tokens") or 0)
+                                                    tot = int(usage_meta.get("total_tokens") or (inp + out))
+                                                    if inp or out or tot:
+                                                        usage_counted_msg_ids.add(usage_key)
+                                                        turn_usage["prompt_tokens"] += inp
+                                                        turn_usage["completion_tokens"] += out
+                                                        turn_usage["total_tokens"] += tot
+                                                else:
+                                                    resp_meta = getattr(msg, "response_metadata", None)
+                                                    tu = resp_meta.get("token_usage") if isinstance(resp_meta, dict) else None
+                                                    if isinstance(tu, dict):
+                                                        inp = int(tu.get("prompt_tokens") or 0)
+                                                        out = int(tu.get("completion_tokens") or 0)
+                                                        tot = int(tu.get("total_tokens") or (inp + out))
+                                                        if inp or out or tot:
+                                                            usage_counted_msg_ids.add(usage_key)
+                                                            turn_usage["prompt_tokens"] += inp
+                                                            turn_usage["completion_tokens"] += out
+                                                            turn_usage["total_tokens"] += tot
                                             if msg_id not in streamed_msg_ids:
                                                 if msg_id:
                                                     streamed_msg_ids.add(msg_id)
@@ -668,7 +700,9 @@ class DeepAgentsEngine:
                                             side_effects_started = True
                                             raw_name = str(msg.name or "")
                                             norm_name = normalize_deepagents_tool_name(raw_name)
-                                            content_str = self._redact(str(msg.content or ""))
+                                            content_str = self._redact(
+                                                summarize_tool_content_for_display(msg.content)
+                                            )
                                             status = getattr(msg, "status", "success")
                                             is_denied = status == "error" and (
                                                 content_str.startswith("Denied by Moonlight ApprovalFSM")
@@ -715,6 +749,8 @@ class DeepAgentsEngine:
                             }
                             if target is not None:
                                 completed_data["model"] = target.target_id
+                            if turn_usage["total_tokens"] > 0:
+                                completed_data["usage"] = turn_usage
                             yield await self._emit(
                                 MoonlightEvent(
                                     session_id=ctx.session_id,

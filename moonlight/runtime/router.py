@@ -437,6 +437,8 @@ class ModelRouter:
                 api_key=target.api_key,
                 base_url=target.base_url or None,
                 temperature=temperature,
+                timeout=180.0,
+                max_retries=2,
             )
         if kind == "gemini":
             from langchain_google_genai import ChatGoogleGenerativeAI
@@ -454,5 +456,8 @@ class ModelRouter:
             api_key=target.api_key or "sk-optiq-local",
             base_url=target.base_url or None,
             temperature=temperature,
+            timeout=180.0,
+            max_retries=2,
+            stream_usage=True,
             use_responses_api=False,
         )

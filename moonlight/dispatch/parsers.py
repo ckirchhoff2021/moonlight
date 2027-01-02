@@ -45,12 +45,38 @@ _EXT_MAP: dict[str, tuple[ArtifactKind, str]] = {
 _ARTIFACT_EXTENSIONS_PATTERN = (
     r"(?:png|jpe?g|webp|gif|svg|mp4|mov|webm|mkv|mp3|wav|m4a|flac|ogg|opus|html?|pdf|md|csv|json|docx)"
 )
-_ABS_OR_REL_PATH_RE = re.compile(
-    rf"(?<![A-Za-z0-9_.-])((?:~|/)[^\s\"'<>|()\[\]{{}};,`]+\.{_ARTIFACT_EXTENSIONS_PATTERN}|"
-    rf"(?:\./|\.\./)?(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.{_ARTIFACT_EXTENSIONS_PATTERN})"
-    r"(?=$|[\s\"'<>|()\[\]{};,`*:!?。，、；：！？（）【】《》]|\.(?![A-Za-z0-9]))",
-    re.IGNORECASE,
+_ARTIFACT_EXTENSIONS_SET: frozenset[str] = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".svg",
+        ".mp4",
+        ".mov",
+        ".webm",
+        ".mkv",
+        ".mp3",
+        ".wav",
+        ".m4a",
+        ".flac",
+        ".ogg",
+        ".opus",
+        ".html",
+        ".htm",
+        ".pdf",
+        ".md",
+        ".csv",
+        ".json",
+        ".docx",
+    }
 )
+# Linear-time tokenizer (single character class, zero nested quantifiers / ReDoS-safe)
+_PATH_TOKEN_RE = re.compile(r"[^\s\"'<>|()\[\]{};,`*:!?。，、；：！？（）【】《》]+")
+_REL_PATH_SHAPE_RE = re.compile(r"^(?:\./|\.\./)?[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+$")
+_MAX_CANDIDATE_PATH_LEN = 512
+_MAX_ARTIFACT_SCAN_BYTES = 262_144
 
 _OBSIDIAN_CLOSED_MARKERS: tuple[str, ...] = (
     "obsidian is not running",
@@ -374,6 +400,31 @@ def extract_artifacts_from_json(
     return _dedupe_artifacts(found)
 
 
+def _extract_candidate_path_token(raw_token: str) -> str | None:
+    """Validate a single non-whitespace token as a local artifact path in O(len(token)) time."""
+    if not raw_token or len(raw_token) > _MAX_CANDIDATE_PATH_LEN:
+        return None
+    if "://" in raw_token or ";base64," in raw_token:
+        return None
+    token = raw_token.rstrip(".")
+    if not token or "/" not in token:
+        return None
+
+    # Check extension before doing any path shape validation (fast O(1) suffix check)
+    dot_idx = token.rfind(".")
+    if dot_idx <= 0:
+        return None
+    ext = token[dot_idx:].lower()
+    if ext not in _ARTIFACT_EXTENSIONS_SET:
+        return None
+
+    if token.startswith(("/", "~/")):
+        return token
+    if _REL_PATH_SHAPE_RE.match(token):
+        return token
+    return None
+
+
 def extract_artifacts_from_text(
     text: str,
     *,
@@ -382,13 +433,16 @@ def extract_artifacts_from_text(
     extra_roots: list[Path] | None = None,
     existing_only: bool = False,
 ) -> list[ExtractedArtifact]:
-    """Regex-match file paths in stdout/stderr inside allowed output/workspace roots."""
+    """Extract file paths in stdout/stderr inside allowed output/workspace roots (ReDoS-safe)."""
     if not text:
         return []
 
+    scan_text = text if len(text) <= _MAX_ARTIFACT_SCAN_BYTES else text[:_MAX_ARTIFACT_SCAN_BYTES]
     found: list[ExtractedArtifact] = []
-    for match in _ABS_OR_REL_PATH_RE.finditer(text):
-        raw_path = match.group(1).strip()
+    for match in _PATH_TOKEN_RE.finditer(scan_text):
+        raw_path = _extract_candidate_path_token(match.group(0))
+        if not raw_path:
+            continue
         norm = _normalize_candidate_path(raw_path, base_cwd=base_cwd)
         if not _is_within_roots(
             norm, base_cwd=base_cwd, outputs_root=outputs_root, extra_roots=extra_roots

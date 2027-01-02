@@ -313,7 +313,7 @@ def discover_local_env_providers(
 
     prefixes: list[str] = []
     seen_prefixes: set[str] = set()
-    suffixes = ("_API_KEY", "_API_URL", "_BASE_URL", "_MODEL_NAME", "_MODEL")
+    suffixes = ("_API_KEY", "_API_URL", "_BASE_URL", "_MODEL_NAME", "_MODEL", "_CONTEXT_WINDOW")
     for key in ordered_keys:
         upper = key.upper()
         for sfx in suffixes:
@@ -324,11 +324,14 @@ def discover_local_env_providers(
                     prefixes.append(pref)
                 break
 
+    from moonlight.runtime.context_meter import parse_context_window_value
+
     discovered: dict[str, ProviderConfig] = {}
     for pref in prefixes:
         api_key_env = f"{pref}_API_KEY"
         url = local_values.get(f"{pref}_API_URL") or local_values.get(f"{pref}_BASE_URL") or ""
         model = local_values.get(f"{pref}_MODEL_NAME") or local_values.get(f"{pref}_MODEL") or ""
+        ctx_win = parse_context_window_value(local_values.get(f"{pref}_CONTEXT_WINDOW"))
         has_key = bool(local_values.get(api_key_env))
         if not (url and model and has_key):
             continue
@@ -341,6 +344,7 @@ def discover_local_env_providers(
             api_key_env=api_key_env,
             default_model=model,
             models=[model],
+            context_window=ctx_win,
             enabled=True,
             source="local_env",
         )
@@ -385,7 +389,7 @@ def resolve_env_map(
     repo_env = _read_dotenv_readonly(resolved_repo / ".env")
     for key, val in repo_env.items():
         if key in allowed_local_keys or key.endswith(
-            ("_API_KEY", "_API_URL", "_BASE_URL", "_MODEL_NAME", "_MODEL", "_TOKEN")
+            ("_API_KEY", "_API_URL", "_BASE_URL", "_MODEL_NAME", "_MODEL", "_TOKEN", "_CONTEXT_WINDOW")
         ):
             values[key] = val
             sources[key] = "repo_env"
@@ -432,6 +436,7 @@ class ProviderConfig(BaseModel):
     api_key_env: str = ""
     default_model: str = ""
     models: list[str] = Field(default_factory=list)
+    context_window: int | None = None
     enabled: bool = True
     source: str = "builtin"
 
@@ -833,12 +838,12 @@ def _strip_secret_fields(obj: Any) -> Any:
     if isinstance(obj, dict):
         cleaned: dict[str, Any] = {}
         for k, v in obj.items():
-            if k in {"api_key", "secret", "password", "token"}:
+            if k in {"api_key", "secret", "password", "token"} or v is None:
                 continue
             cleaned[k] = _strip_secret_fields(v)
         return cleaned
     if isinstance(obj, list):
-        return [_strip_secret_fields(item) for item in obj]
+        return [_strip_secret_fields(item) for item in obj if item is not None]
     if isinstance(obj, Path):
         return str(obj)
     return obj
@@ -847,7 +852,7 @@ def _strip_secret_fields(obj: Any) -> Any:
 def save_config(config: MoonlightConfig, paths: MoonlightPaths | None = None) -> Path:
     """Persist MoonlightConfig to MOONLIGHT_HOME/config.toml (never writing API keys)."""
     resolved_paths = ensure_home_dirs(paths)
-    payload = _strip_secret_fields(config.model_dump(mode="json"))
+    payload = _strip_secret_fields(config.model_dump(mode="json", exclude_none=True))
     toml_text = tomli_w.dumps(payload)
     tmp_path = resolved_paths.config_toml.with_suffix(".toml.tmp")
     tmp_path.write_text(toml_text, encoding="utf-8")

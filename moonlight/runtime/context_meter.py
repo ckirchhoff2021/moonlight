@@ -4,26 +4,168 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any
 
 COMPACT_MARKER = "[COMPACT SUMMARY]"
 DEFAULT_KEEP_RECENT = 4
 WARNING_RATIO = 0.65
 CRITICAL_RATIO = 0.80
+VISION_IMAGE_TOKEN_ESTIMATE = 1_024
+MAX_TOOL_DISPLAY_CHARS = 32_768
+
+_DATA_URI_BASE64_RE = re.compile(
+    r"data:(image|audio|video)/([a-z0-9.+-]+);base64,[A-Za-z0-9+/=\s]{128,}",
+    re.IGNORECASE,
+)
+_DICT_BASE64_RE = re.compile(
+    r"""(['"]base64['"]\s*:\s*['"])([A-Za-z0-9+/=\s]{256,})(['"])""",
+)
+
+
+def parse_context_window_value(raw: str | int | None) -> int | None:
+    """Parse context window specs such as `1000000`, `1M`, `200K`, `128k`."""
+    if raw is None:
+        return None
+    if isinstance(raw, int):
+        return raw if raw >= 1024 else None
+    text = str(raw).strip().lower().replace(",", "").replace("_", "")
+    if not text:
+        return None
+    mult = 1
+    if text.endswith("m"):
+        mult = 1_000_000
+        text = text[:-1].strip()
+    elif text.endswith("k"):
+        mult = 1_000
+        text = text[:-1].strip()
+    try:
+        val = int(float(text) * mult)
+    except ValueError:
+        return None
+    return val if val >= 1024 else None
+
+
+def sanitize_base64_for_display(
+    text: str,
+    *,
+    max_chars: int = MAX_TOOL_DISPLAY_CHARS,
+) -> str:
+    """Strip inline base64 media payloads from display/DB strings and cap length."""
+    if not text:
+        return ""
+    cleaned = text
+    if ";base64," in cleaned:
+        def _repl_uri(m: re.Match[str]) -> str:
+            kind = m.group(1).lower()
+            subtype = m.group(2).lower()
+            approx_kb = max(1, (len(m.group(0)) * 3) // 4096)
+            return f"[{kind}/{subtype} base64 omitted (~{approx_kb} KB)]"
+
+        cleaned = _DATA_URI_BASE64_RE.sub(_repl_uri, cleaned)
+
+    if "base64" in cleaned:
+        def _repl_dict(m: re.Match[str]) -> str:
+            approx_kb = max(1, (len(m.group(2)) * 3) // 4096)
+            return f"{m.group(1)}<base64 omitted: ~{approx_kb} KB>{m.group(3)}"
+
+        cleaned = _DICT_BASE64_RE.sub(_repl_dict, cleaned)
+
+    if max_chars > 0 and len(cleaned) > max_chars:
+        omitted = len(cleaned) - max_chars
+        head = max_chars - 2048 if max_chars > 4096 else max_chars
+        tail = max_chars - head
+        if tail > 0:
+            cleaned = (
+                f"{cleaned[:head]}\n\n... [output truncated: {omitted:,} chars omitted] ...\n\n"
+                f"{cleaned[-tail:]}"
+            )
+        else:
+            cleaned = f"{cleaned[:max_chars]}\n... [output truncated: {omitted:,} chars omitted]"
+    return cleaned
+
+
+def summarize_tool_content_for_display(
+    content: Any,
+    *,
+    max_chars: int = MAX_TOOL_DISPLAY_CHARS,
+) -> str:
+    """Format LangChain ToolMessage content (including multimodal image blocks) safely for UI/DB."""
+    if content is None:
+        return ""
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(sanitize_base64_for_display(block, max_chars=max_chars))
+            elif isinstance(block, dict):
+                btype = str(block.get("type") or "").lower()
+                if btype in {"image", "image_url"} or "base64" in block:
+                    b64 = block.get("base64")
+                    if not isinstance(b64, str):
+                        img_url = block.get("image_url")
+                        if isinstance(img_url, dict):
+                            url_str = str(img_url.get("url") or "")
+                        else:
+                            url_str = str(img_url or "")
+                        if ";base64," in url_str:
+                            b64 = url_str.split(";base64,", 1)[1]
+                    mime = str(block.get("mime_type") or block.get("media_type") or "image")
+                    if isinstance(b64, str) and len(b64) > 64:
+                        approx_kb = max(1, (len(b64) * 3) // 4096)
+                        parts.append(
+                            f"[Image loaded for vision model: {mime}, ~{approx_kb} KB (base64 omitted from log)]"
+                        )
+                    else:
+                        parts.append(f"[Image block: {mime}]")
+                elif btype == "text":
+                    parts.append(
+                        sanitize_base64_for_display(str(block.get("text") or ""), max_chars=max_chars)
+                    )
+                else:
+                    parts.append(
+                        sanitize_base64_for_display(
+                            json.dumps(block, ensure_ascii=False), max_chars=max_chars
+                        )
+                    )
+            else:
+                parts.append(sanitize_base64_for_display(str(block), max_chars=max_chars))
+        return sanitize_base64_for_display("\n".join(p for p in parts if p), max_chars=max_chars)
+    return sanitize_base64_for_display(str(content), max_chars=max_chars)
 
 
 def estimate_text_tokens(text: str | None) -> int:
     """Estimate token count for mixed ASCII / CJK text without requiring external tokenizers."""
     if not text:
         return 0
+    # Avoid counting legacy inline base64 image blobs as millions of text tokens.
+    media_blocks = 0
+    working = text
+    if ";base64," in working:
+        def _count_uri(_m: re.Match[str]) -> str:
+            nonlocal media_blocks
+            media_blocks += 1
+            return ""
+
+        working = _DATA_URI_BASE64_RE.sub(_count_uri, working)
+    if "base64" in working:
+        def _count_dict(m: re.Match[str]) -> str:
+            nonlocal media_blocks
+            media_blocks += 1
+            return f"{m.group(1)}{m.group(3)}"
+
+        working = _DICT_BASE64_RE.sub(_count_dict, working)
+
     ascii_chars = 0
     non_ascii_chars = 0
-    for ch in text:
+    for ch in working:
         if ord(ch) < 128:
             ascii_chars += 1
         else:
             non_ascii_chars += 1
-    return math.ceil(ascii_chars / 4.0 + non_ascii_chars / 1.5)
+    return math.ceil(ascii_chars / 4.0 + non_ascii_chars / 1.5) + (
+        media_blocks * VISION_IMAGE_TOKEN_ESTIMATE
+    )
 
 
 def infer_context_limit(model_id: str | None) -> int:
@@ -34,9 +176,30 @@ def infer_context_limit(model_id: str | None) -> int:
     # Local MLX Qwen3.5 (4B / 9B) configured for 32K unified memory budget
     if "local_qwen" in m or "qwen35" in m or "qwen3.5" in m:
         return 32_768
+    # 1M-context frontier models (Seed 2.x, DeepSeek V4, Kimi K3, Gemini 1.5/2.x, GPT-4.1)
+    if any(
+        k in m
+        for k in (
+            "seed_2",
+            "seed-2",
+            "seed2",
+            "deepseek_v4",
+            "deepseek-v4",
+            "deepseek4",
+            "kimi_k3",
+            "kimi-k3",
+            "kimi3",
+            "gemini-2.5",
+            "gemini-2.0",
+            "gemini-1.5",
+            "gpt-4.1",
+            "1m",
+        )
+    ):
+        return 1_000_000
     if "gemini" in m or "claude" in m:
         return 200_000
-    if any(k in m for k in ("gpt-5", "gpt-4.1", "o3", "o4")):
+    if any(k in m for k in ("gpt-5", "o3", "o4")):
         return 200_000
     if any(k in m for k in ("deepseek", "doubao", "seed", "gpt-4o", "kimi", "glm", "qwen")):
         return 128_000
