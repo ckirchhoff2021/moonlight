@@ -123,7 +123,7 @@ export const ChatPage: React.FC = () => {
   return (
     <div className="flex h-full flex-1 flex-col overflow-hidden">
       {/* Calm Single-Row 48px Top Header (Codex / Antigravity style) */}
-      <header className="ml-header ml-titlebar-drag flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4">
+      <header className="ml-header ml-titlebar-drag relative z-40 flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4">
         <div className="ml-titlebar-nodrag flex items-center gap-2.5 min-w-0">
           <h1
             className="truncate text-[13.5px] font-semibold tracking-tight max-w-[180px] sm:max-w-[260px]"
@@ -247,7 +247,10 @@ export const ChatPage: React.FC = () => {
             </button>
 
             {moreMenuOpen && (
-              <div className="ml-card absolute right-0 top-9 z-50 w-56 overflow-hidden rounded-xl border p-1.5 shadow-2xl">
+              <div
+                className="ml-popover absolute right-0 top-10 z-[60] w-56 overflow-hidden rounded-xl border p-1.5"
+                style={{ backgroundColor: 'var(--ml-bg-card)' }}
+              >
                 <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider opacity-55">
                   Runtime Engine
                 </div>

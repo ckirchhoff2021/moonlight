@@ -181,7 +181,7 @@ export const Sidebar: React.FC = () => {
   );
 
   return (
-    <aside className="ml-sidebar flex h-full w-64 shrink-0 flex-col border-r select-none">
+    <aside className="ml-sidebar relative z-30 flex h-full w-64 shrink-0 flex-col border-r select-none">
       {/* macOS native desktop app traffic-light safe spacer */}
       {isDesktopApp && <div className="ml-titlebar-drag h-7 shrink-0" />}
       {/* Brand Header + 6-Theme Palette Picker */}
@@ -220,7 +220,10 @@ export const Sidebar: React.FC = () => {
           </button>
 
           {themeMenuOpen && (
-            <div className="ml-card absolute left-0 top-9 z-50 w-60 rounded-2xl border p-2 shadow-2xl">
+            <div
+              className="ml-popover absolute left-0 top-9 z-[60] w-60 rounded-2xl border p-2"
+              style={{ backgroundColor: 'var(--ml-bg-card)' }}
+            >
               <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider opacity-55">
                 Color Themes ({THEMES.length})
               </div>

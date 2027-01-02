@@ -1207,7 +1207,10 @@ export const Composer: React.FC = () => {
                 </button>
 
                 {modelMenuOpen && (
-                  <div className="ml-card absolute bottom-full left-0 mb-2 z-50 w-72 overflow-hidden rounded-xl border shadow-2xl">
+                  <div
+                    className="ml-popover absolute bottom-full left-0 mb-2 z-[60] w-72 overflow-hidden rounded-xl border"
+                    style={{ backgroundColor: 'var(--ml-bg-card)' }}
+                  >
                     <div className="border-b px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider opacity-55 ml-subtle">
                       Configured Models (.env)
                     </div>
