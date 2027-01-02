@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import {
   AlertTriangle,
@@ -20,6 +22,27 @@ const OBSIDIAN_EMBED_IMG_RE =
 
 // Non-embed Obsidian wikilinks: [[target]] or [[target|label]]
 const OBSIDIAN_WIKILINK_RE = /(?<!!)\[\[([^\]|#]+?)(?:#([^\]|]*))?(?:\|([^\]]+))?\]\]/g;
+
+const KB_SANITIZE_SCHEMA = {
+  ...defaultSchema,
+  protocols: {
+    ...defaultSchema.protocols,
+    href: [...(defaultSchema.protocols?.href || []), 'obsidian-wikilink'],
+  },
+  tagNames: Array.from(
+    new Set([
+      ...(defaultSchema.tagNames || []),
+      'sup',
+      'sub',
+      'br',
+      'mark',
+      'u',
+      'kbd',
+      'details',
+      'summary',
+    ]),
+  ),
+};
 
 /** Normalize Obsidian image embeds & wikilinks into clean Markdown before rendering. */
 function preprocessObsidianMarkdown(md: string): string {
@@ -206,6 +229,10 @@ export const KBMarkdownView: React.FC<KBMarkdownViewProps> = ({
       <article className="mx-auto max-w-4xl text-[14.5px] leading-[1.78] text-[var(--ml-text)]">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
+          rehypePlugins={[rehypeRaw, [rehypeSanitize, KB_SANITIZE_SCHEMA]]}
+          urlTransform={(url) =>
+            url.startsWith('obsidian-wikilink://') ? url : defaultUrlTransform(url)
+          }
           components={{
             h1({ children }) {
               return (
@@ -233,6 +260,33 @@ export const KBMarkdownView: React.FC<KBMarkdownViewProps> = ({
             },
             p({ children }) {
               return <p className="my-3 leading-[1.78]">{children}</p>;
+            },
+            sup({ children }) {
+              return (
+                <sup
+                  className="ml-0.5 align-super text-[10.5px] font-semibold leading-none opacity-85"
+                  style={{ color: 'var(--ml-accent-fg)' }}
+                >
+                  {children}
+                </sup>
+              );
+            },
+            sub({ children }) {
+              return <sub className="align-sub text-[10.5px] leading-none opacity-85">{children}</sub>;
+            },
+            mark({ children }) {
+              return (
+                <mark className="rounded bg-amber-400/25 px-1 py-0.5 text-inherit">
+                  {children}
+                </mark>
+              );
+            },
+            kbd({ children }) {
+              return (
+                <kbd className="rounded border px-1.5 py-0.5 font-mono text-[11px] ml-subtle shadow-sm">
+                  {children}
+                </kbd>
+              );
             },
             ul({ children }) {
               return <ul className="my-3 list-disc pl-6 space-y-1.5">{children}</ul>;

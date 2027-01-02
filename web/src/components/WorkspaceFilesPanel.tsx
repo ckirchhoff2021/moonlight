@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import rehypeRaw from 'rehype-raw';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import {
   AtSign,
@@ -294,7 +296,12 @@ const FilePreviewSurface: React.FC<FilePreviewSurfaceProps> = ({
             <CodeLinesView content={preview.content} expanded={expanded} />
           ) : (
             <div className="prose prose-xs sm:prose-sm max-w-none dark:prose-invert p-3.5 prose-pre:rounded-xl">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{preview.content}</ReactMarkdown>
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                rehypePlugins={[rehypeRaw, [rehypeSanitize, defaultSchema]]}
+              >
+                {preview.content}
+              </ReactMarkdown>
             </div>
           )
         )}
