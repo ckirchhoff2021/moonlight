@@ -174,9 +174,16 @@ export const Sidebar: React.FC = () => {
   const memUsedGb = systemMemory?.used_gb ?? 0;
   const memTotalGb = systemMemory?.total_gb ?? 32;
   const memPct = Math.min(100, Math.round((memUsedGb / Math.max(1, memTotalGb)) * 100));
+  const isDesktopApp = Boolean(
+    typeof window !== 'undefined' &&
+      (window as unknown as { __moonlightDesktop?: { isDesktopApp?: boolean } }).__moonlightDesktop
+        ?.isDesktopApp,
+  );
 
   return (
     <aside className="ml-sidebar flex h-full w-64 shrink-0 flex-col border-r select-none">
+      {/* macOS native desktop app traffic-light safe spacer */}
+      {isDesktopApp && <div className="ml-titlebar-drag h-7 shrink-0" />}
       {/* Brand Header + 6-Theme Palette Picker */}
       <div className="flex h-12 items-center justify-between px-3.5 border-b">
         <div className="flex items-center gap-2.5">

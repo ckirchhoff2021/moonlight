@@ -31,7 +31,7 @@ from moonlight.config import ensure_home_dirs, redact_secrets
 from moonlight.daemon.state import ActiveSessionTurn, DaemonState
 from moonlight.dispatch.parsers import discover_extra_output_roots, extract_artifacts_from_text
 from moonlight.events import EventType, MoonlightEvent
-from moonlight.runtime.approval import ApprovalFSM
+from moonlight.runtime.approval import ApprovalFSM, extract_shell_command_prefix
 from moonlight.runtime.compact import compact_messages
 from moonlight.runtime.context_meter import (
     compute_session_context_stats,
@@ -39,6 +39,10 @@ from moonlight.runtime.context_meter import (
     slice_active_context_messages,
 )
 from moonlight.runtime.engine import ApprovalDecision, TurnContext
+from moonlight.runtime.instructions import (
+    build_pinned_memories_prompt,
+    build_workspace_instructions_prompt,
+)
 from moonlight.runtime.slash_workflows import expand_slash_workflow, list_slash_workflows
 from moonlight.storage.db import ApprovalRecord, SessionRecord
 
@@ -53,14 +57,31 @@ def _state_from_ws(ws: WebSocket) -> DaemonState:
     return ws.app.state.daemon
 
 
-def _build_session_system_prompt(state: DaemonState, session_cwd: Path) -> str:
-    skills_prompt = state.skills_scanner.build_skills_system_prompt(cwd=session_cwd)
+def _build_session_system_prompt_bundle(
+    state: DaemonState,
+    session_cwd: Path,
+) -> tuple[str, list[dict[str, Any]], int]:
     base_system_prompt = (
         "You are Moonlight, a local AI agent platform for Apple Silicon.\n"
         "Operate cleanly in the assigned workspace, verify edits with tests when relevant, "
         "respect permission modes, and avoid exposing secrets."
     )
-    return f"{base_system_prompt}\n\n{skills_prompt}" if skills_prompt else base_system_prompt
+    sections = [base_system_prompt]
+    instr_block, instr_meta = build_workspace_instructions_prompt(session_cwd, paths=state.paths)
+    if instr_block:
+        sections.append(instr_block)
+    mem_block, mem_count = build_pinned_memories_prompt(state.storage, session_cwd)
+    if mem_block:
+        sections.append(mem_block)
+    skills_prompt = state.skills_scanner.build_skills_system_prompt(cwd=session_cwd)
+    if skills_prompt:
+        sections.append(skills_prompt)
+    return "\n\n".join(sections), instr_meta, mem_count
+
+
+def _build_session_system_prompt(state: DaemonState, session_cwd: Path) -> str:
+    prompt, _, _ = _build_session_system_prompt_bundle(state, session_cwd)
+    return prompt
 
 
 def _effective_session_model(state: DaemonState, session: SessionRecord) -> str:
@@ -89,16 +110,19 @@ def _compute_session_context(
 ) -> dict[str, Any]:
     msg_list = messages if messages is not None else state.storage.list_messages(session.id)
     session_cwd = Path(session.cwd).expanduser() if session.cwd else Path.cwd()
-    sys_prompt = _build_session_system_prompt(state, session_cwd)
+    sys_prompt, instr_meta, mem_count = _build_session_system_prompt_bundle(state, session_cwd)
     eff_model = _effective_session_model(state, session)
     ctx_override = _resolve_provider_context_window(state, eff_model)
-    return compute_session_context_stats(
+    stats = compute_session_context_stats(
         msg_list,
         system_prompt=sys_prompt,
         model_id=eff_model,
         cumulative_tokens=session.token_usage,
         context_limit_override=ctx_override,
     )
+    stats["loaded_instructions"] = instr_meta
+    stats["loaded_pinned_memories"] = mem_count
+    return stats
 
 
 def _session_to_dto(rec: SessionRecord) -> dict[str, Any]:
@@ -686,15 +710,27 @@ async def _resume_session_approval(
             raise HTTPException(status_code=409, detail="Turn is currently executing")
 
         if req.decision == "allow_session":
-            cat = ApprovalFSM.action_category_for_tool(
-                approval.tool_name, approval.args, active_turn.ctx.cwd
-            )
-            active_turn.ctx.session_allowlist.add(cat)
-            active_turn.ctx.session_allowlist.add(approval.tool_name)
             if approval.tool_name == "dispatch_cli_task" and approval.args.get("cli_name"):
                 active_turn.ctx.session_allowlist.add(
                     f"dispatch:{approval.args['cli_name']}"
                 )
+            elif approval.tool_name in ("run_shell", "execute"):
+                cmd = str(approval.args.get("command") or approval.args.get("cmd") or "")
+                prefix = extract_shell_command_prefix(cmd)
+                if prefix:
+                    active_turn.ctx.session_allowlist.add(f"shell_prefix:{prefix}")
+                else:
+                    cat = ApprovalFSM.action_category_for_tool(
+                        approval.tool_name, approval.args, active_turn.ctx.cwd
+                    )
+                    active_turn.ctx.session_allowlist.add(cat)
+                    active_turn.ctx.session_allowlist.add(approval.tool_name)
+            else:
+                cat = ApprovalFSM.action_category_for_tool(
+                    approval.tool_name, approval.args, active_turn.ctx.cwd
+                )
+                active_turn.ctx.session_allowlist.add(cat)
+                active_turn.ctx.session_allowlist.add(approval.tool_name)
 
         state.storage.resolve_approval(
             approval_id,
@@ -1144,12 +1180,22 @@ async def compact_session(request: Request, session_id: str) -> dict[str, Any]:
         storage=state.storage,
         session_id=session_id,
     )
+    # Reset DeepAgents LangGraph checkpoint so the next turn re-seeds from the compacted history
+    checkpoint_reset = False
+    for eng in state.engines.values():
+        reset_fn = getattr(eng, "reset_session_checkpoint", None)
+        if callable(reset_fn):
+            did_reset = await reset_fn(session_id)
+            if did_reset:
+                checkpoint_reset = True
+
     return {
         "ok": True,
         "summary": res.summary,
         "compacted_count": res.compacted_count,
         "used_llm": res.used_llm,
         "model_used": res.model_used,
+        "checkpoint_reset": checkpoint_reset,
         "context_stats": _compute_session_context(state, session),
     }
 

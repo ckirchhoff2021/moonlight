@@ -1,8 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import {
   AlertTriangle,
+  ArrowDown,
   BookOpen,
   Bot,
   Check,
@@ -16,10 +19,12 @@ import {
   FolderOpen,
   FolderPlus,
   Image as ImageIcon,
+  Layers,
   Loader2,
   Lock,
   Plus,
   Maximize2,
+  Search,
   ShieldAlert,
   Sparkles,
   Terminal,
@@ -35,6 +40,7 @@ import { useApp } from '../lib/store';
 import type { ApprovalItem, ArtifactDTO, KBCitation, MessageDTO, ToolCallRecord } from '../lib/types';
 import { matchSlashWorkflow } from '../lib/workflows';
 import { ArtifactPreview, MermaidBlock } from './ArtifactPreview';
+import { HighlightedCode } from './CodeHighlighter';
 import { DiffViewer } from './DiffViewer';
 
 const MEDIA_TOKEN_SPLIT_RE = /[\s`"'<>()[\]{},;]+/;
@@ -201,20 +207,18 @@ const CodeBlock: React.FC<{ className?: string; children: React.ReactNode }> = (
   };
 
   return (
-    <div className="my-2 overflow-hidden rounded-xl border bg-slate-950 text-slate-100">
-      <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900/90 px-3 py-1 text-[11px] text-slate-400">
+    <div className="my-3 overflow-hidden rounded-xl border ml-card shadow-sm">
+      <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] opacity-80 ml-subtle">
         <span className="font-mono">{lang || 'text'}</span>
         <button
           onClick={() => void handleCopy()}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-800 hover:text-slate-200"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-black/5 dark:hover:bg-white/10"
         >
-          {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+          {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-xs leading-5">
-        <code>{raw}</code>
-      </pre>
+      <HighlightedCode code={raw} lang={lang} />
     </div>
   );
 };
@@ -267,9 +271,10 @@ function splitUserAttachments(rawContent: string): {
 }
 
 const MarkdownContent: React.FC<{ content: string }> = ({ content }) => (
-  <div className="prose prose-sm max-w-none dark:prose-invert prose-p:leading-relaxed prose-pre:bg-transparent prose-pre:p-0">
+  <div className="ml-prose prose prose-sm max-w-none dark:prose-invert prose-p:leading-[1.72] prose-pre:bg-transparent prose-pre:p-0">
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, remarkMath]}
+      rehypePlugins={[rehypeKatex]}
       components={{
         code({ className, children }) {
           return <CodeBlock className={className}>{children}</CodeBlock>;
@@ -357,9 +362,14 @@ const ToolTimelineCard: React.FC<{ tool: ToolCallRecord }> = ({ tool }) => {
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
           )}
           <Wrench className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-          <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+          <span className="font-mono text-xs font-semibold truncate">
             {tool.tool_name}
           </span>
+          {tool.subagent_namespace && (
+            <span className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] ml-accent-soft">
+              subagent
+            </span>
+          )}
           {tool.args && Object.keys(tool.args).length > 0 && (
             <span className="truncate font-mono text-[11px] text-slate-400">
               {JSON.stringify(tool.args).slice(0, 80)}
@@ -427,6 +437,167 @@ const ToolTimelineCard: React.FC<{ tool: ToolCallRecord }> = ({ tool }) => {
         </div>
       )}
     </div>
+  );
+};
+
+const READONLY_EXPLORE_TOOLS = new Set([
+  'read_file',
+  'list_dir',
+  'ls',
+  'search_files',
+  'grep',
+  'glob',
+  'kb_index',
+  'kb_outline',
+  'kb_read',
+  'kb_search',
+  'kb_links',
+  'memory_search',
+]);
+
+function isCollapsibleExploreTool(tc: ToolCallRecord): boolean {
+  if (!READONLY_EXPLORE_TOOLS.has(tc.tool_name)) return false;
+  if (tc.diff || tc.error) return false;
+  if (tc.status === 'failed' || tc.status === 'rejected' || tc.status === 'approval_required') {
+    return false;
+  }
+  return true;
+}
+
+type ToolRenderChunk =
+  | { kind: 'single'; tool: ToolCallRecord; key: string }
+  | { kind: 'explore_group'; tools: ToolCallRecord[]; key: string };
+
+function groupToolTimeline(tools: ToolCallRecord[], prefix: string): ToolRenderChunk[] {
+  const chunks: ToolRenderChunk[] = [];
+  let idx = 0;
+  while (idx < tools.length) {
+    if (isCollapsibleExploreTool(tools[idx])) {
+      const start = idx;
+      const batch: ToolCallRecord[] = [];
+      while (idx < tools.length && isCollapsibleExploreTool(tools[idx])) {
+        batch.push(tools[idx]);
+        idx++;
+      }
+      if (batch.length >= 2) {
+        chunks.push({ kind: 'explore_group', tools: batch, key: `${prefix}_grp_${start}` });
+      } else {
+        const only = batch[0];
+        chunks.push({
+          kind: 'single',
+          tool: only,
+          key: only.tool_call_id || only.id || `${prefix}_tc_${start}`,
+        });
+      }
+    } else {
+      const tc = tools[idx];
+      chunks.push({
+        kind: 'single',
+        tool: tc,
+        key: tc.tool_call_id || tc.id || `${prefix}_tc_${idx}`,
+      });
+      idx++;
+    }
+  }
+  return chunks;
+}
+
+const ExploreToolGroupCard: React.FC<{ tools: ToolCallRecord[] }> = ({ tools }) => {
+  const hasRunning = tools.some((t) => t.status === 'running');
+  const [open, setOpen] = useState(false);
+
+  const summary = useMemo(() => {
+    let reads = 0;
+    let searches = 0;
+    let lists = 0;
+    let kb = 0;
+    for (const t of tools) {
+      if (t.tool_name === 'read_file') reads++;
+      else if (t.tool_name === 'list_dir' || t.tool_name === 'ls') lists++;
+      else if (t.tool_name.startsWith('kb_') || t.tool_name === 'memory_search') kb++;
+      else searches++;
+    }
+    const parts: string[] = [];
+    if (reads) parts.push(`${reads} file${reads > 1 ? 's' : ''} read`);
+    if (searches) parts.push(`${searches} search${searches > 1 ? 'es' : ''}`);
+    if (lists) parts.push(`${lists} dir${lists > 1 ? 's' : ''}`);
+    if (kb) parts.push(`${kb} KB/memory lookup${kb > 1 ? 's' : ''}`);
+    return parts.join(' · ') || `${tools.length} read steps`;
+  }, [tools]);
+
+  return (
+    <div className="rounded-xl border ml-subtle overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs opacity-80 hover:opacity-100 transition-opacity"
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          {open ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          )}
+          {hasRunning ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" style={{ color: 'var(--ml-accent-fg)' }} />
+          ) : (
+            <Search className="h-3.5 w-3.5 shrink-0 opacity-65" />
+          )}
+          <span className="font-medium truncate">
+            {hasRunning ? 'Exploring' : 'Explored'} — {summary}
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1 font-mono text-[10px] opacity-60 shrink-0 tabular-nums">
+          <Layers className="h-3 w-3" />
+          {tools.length}
+        </span>
+      </button>
+      {open && (
+        <div className="border-t p-2 space-y-1.5">
+          {tools.map((tc, i) => (
+            <ToolTimelineCard key={tc.tool_call_id || tc.id || `grp_tc_${i}`} tool={tc} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ToolTimelineList: React.FC<{ tools: ToolCallRecord[]; prefix: string }> = ({ tools, prefix }) => {
+  const chunks = useMemo(() => groupToolTimeline(tools, prefix), [tools, prefix]);
+  return (
+    <div className="space-y-1.5">
+      {chunks.map((chunk) =>
+        chunk.kind === 'explore_group' ? (
+          <ExploreToolGroupCard key={chunk.key} tools={chunk.tools} />
+        ) : (
+          <ToolTimelineCard key={chunk.key} tool={chunk.tool} />
+        ),
+      )}
+    </div>
+  );
+};
+
+const CopyMessageButton: React.FC<{ content: string }> = ({ content }) => {
+  const [copied, setCopied] = useState(false);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // ignore
+    }
+  };
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      title="Copy Markdown"
+      className="rounded-md p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 transition-colors"
+    >
+      {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+    </button>
   );
 };
 
@@ -570,10 +741,31 @@ export const ChatStream: React.FC = () => {
     setMountSkillModalOpen,
   } = useApp();
 
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
 
+  const handleScroll = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distanceFromBottom < 120;
+    isNearBottomRef.current = near;
+    setShowJumpToLatest(!near);
+  }, []);
+
+  const jumpToBottom = useCallback((smooth = true) => {
+    isNearBottomRef.current = true;
+    setShowJumpToLatest(false);
+    bottomRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'end' });
+  }, []);
+
+  // Only auto-scroll when user is already near the bottom (never hijack scroll-up reading)
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (isNearBottomRef.current) {
+      bottomRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+    }
   }, [messages.length, streamTurn?.text, streamTurn?.thinking, streamTurn?.tools.length, pendingApprovals.length]);
 
   const artifactsByTurn = new Map<string, ArtifactDTO[]>();
@@ -589,7 +781,10 @@ export const ChatStream: React.FC = () => {
   if (visibleMessages.length === 0 && !streamTurn && pendingApprovals.length === 0) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-lg">
+        <div
+          className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-lg"
+          style={{ background: 'var(--ml-user-bubble)' }}
+        >
           <Bot className="h-7 w-7" />
         </div>
         <h2 className="text-lg font-semibold">Moonlight Local AI Workbench</h2>
@@ -804,9 +999,9 @@ export const ChatStream: React.FC = () => {
     }
 
     return (
-      <div key={msg.id} className="flex items-start gap-3">
+      <div key={msg.id} className="group flex items-start gap-3">
         <div
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
           style={{ background: 'var(--ml-user-bubble)' }}
         >
           <Bot className="h-3.5 w-3.5" />
@@ -815,15 +1010,11 @@ export const ChatStream: React.FC = () => {
           {msg.thinking && <ThinkingFoldout thinking={msg.thinking} />}
 
           {msg.tool_calls && msg.tool_calls.length > 0 && (
-            <div className="space-y-2">
-              {msg.tool_calls.map((tc, i) => (
-                <ToolTimelineCard key={tc.tool_call_id || tc.id || `${msg.id}_tc_${i}`} tool={tc} />
-              ))}
-            </div>
+            <ToolTimelineList tools={msg.tool_calls} prefix={msg.id} />
           )}
 
           {msg.content && (
-            <div className="ml-card rounded-2xl rounded-tl-sm border px-4 py-3.5 shadow-sm">
+            <div className="px-0.5 py-0.5">
               <MarkdownContent content={msg.content} />
             </div>
           )}
@@ -839,7 +1030,8 @@ export const ChatStream: React.FC = () => {
             </div>
           )}
 
-          <div className="flex items-center gap-1.5 px-1">
+          <div className="flex items-center gap-1 px-0.5 opacity-75 group-hover:opacity-100 transition-opacity">
+            {msg.content && <CopyMessageButton content={msg.content} />}
             <button
               onClick={() => void sendFeedback(msg.id, msg.feedback === 1 ? 0 : 1)}
               title="Helpful (L2 trace positive label)"
@@ -862,7 +1054,7 @@ export const ChatStream: React.FC = () => {
             >
               <ThumbsDown className="h-3.5 w-3.5" />
             </button>
-            <span className="ml-1 font-mono text-[10px] text-slate-400">
+            <span className="ml-1 font-mono text-[10.5px] opacity-55 tabular-nums">
               {new Date(msg.created_at).toLocaleTimeString()}
             </span>
           </div>
@@ -878,74 +1070,93 @@ export const ChatStream: React.FC = () => {
   const combinedApprovals = Array.from(activeApprovalsMap.values());
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4">
-      <div className="w-full space-y-5">
-        {visibleMessages.map(renderMessage)}
+    <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto px-4 sm:px-6 py-5"
+      >
+        <div className="mx-auto w-full max-w-3xl xl:max-w-4xl space-y-6">
+          {visibleMessages.map(renderMessage)}
 
-        {streamTurn && (
-          <div className="flex items-start gap-3">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-sm">
-              <Bot className="h-4 w-4" />
+          {streamTurn && (
+            <div className="flex items-start gap-3">
+              <div
+                className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
+                style={{ background: 'var(--ml-user-bubble)' }}
+              >
+                <Bot className="h-3.5 w-3.5" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-2.5">
+                {streamTurn.thinking && <ThinkingFoldout thinking={streamTurn.thinking} defaultOpen />}
+
+                {streamTurn.tools.length > 0 && (
+                  <ToolTimelineList tools={streamTurn.tools} prefix={streamTurn.turnId} />
+                )}
+
+                {combinedApprovals.map((app) => (
+                  <ApprovalCard key={app.approval_id || app.id} approval={app} />
+                ))}
+
+                {(streamTurn.text || streamTurn.status === 'running') && (
+                  <div className="px-0.5 py-0.5">
+                    {streamTurn.text ? (
+                      <MarkdownContent content={streamTurn.text} />
+                    ) : (
+                      <div className="flex items-center gap-2 text-xs opacity-65 py-1">
+                        <Loader2
+                          className="h-3.5 w-3.5 animate-spin"
+                          style={{ color: 'var(--ml-accent-fg)' }}
+                        />
+                        <span>Thinking & executing...</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {streamTurn.artifacts.length > 0 && (
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                    {streamTurn.artifacts.map((art) => (
+                      <ArtifactPreview key={art.id} artifact={art} />
+                    ))}
+                  </div>
+                )}
+
+                {streamTurn.citations.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {streamTurn.citations.map((c, idx) => (
+                      <CitationBadge key={idx} citation={c} />
+                    ))}
+                  </div>
+                )}
+
+                {streamTurn.error && (
+                  <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-500 dark:text-rose-300">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>{streamTurn.error}</span>
+                  </div>
+                )}
+              </div>
             </div>
-            <div className="min-w-0 flex-1 space-y-2.5">
-              {streamTurn.thinking && <ThinkingFoldout thinking={streamTurn.thinking} defaultOpen />}
+          )}
 
-              {streamTurn.tools.length > 0 && (
-                <div className="space-y-2">
-                  {streamTurn.tools.map((tc, i) => (
-                    <ToolTimelineCard key={tc.tool_call_id || `${streamTurn.turnId}_${i}`} tool={tc} />
-                  ))}
-                </div>
-              )}
+          {!streamTurn &&
+            pendingApprovals.map((app) => <ApprovalCard key={app.approval_id || app.id} approval={app} />)}
 
-              {combinedApprovals.map((app) => (
-                <ApprovalCard key={app.approval_id || app.id} approval={app} />
-              ))}
-
-              {(streamTurn.text || streamTurn.status === 'running') && (
-                <div className="rounded-2xl rounded-tl-sm border bg-white px-4 py-3 shadow-sm dark:bg-[#121622]">
-                  {streamTurn.text ? (
-                    <MarkdownContent content={streamTurn.text} />
-                  ) : (
-                    <div className="flex items-center gap-2 text-xs text-slate-400">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
-                      <span>Thinking & executing...</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {streamTurn.artifacts.length > 0 && (
-                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                  {streamTurn.artifacts.map((art) => (
-                    <ArtifactPreview key={art.id} artifact={art} />
-                  ))}
-                </div>
-              )}
-
-              {streamTurn.citations.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {streamTurn.citations.map((c, idx) => (
-                    <CitationBadge key={idx} citation={c} />
-                  ))}
-                </div>
-              )}
-
-              {streamTurn.error && (
-                <div className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-300">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span>{streamTurn.error}</span>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {!streamTurn &&
-          pendingApprovals.map((app) => <ApprovalCard key={app.approval_id || app.id} approval={app} />)}
-
-        <div ref={bottomRef} />
+          <div ref={bottomRef} />
+        </div>
       </div>
+
+      {showJumpToLatest && (
+        <button
+          type="button"
+          onClick={() => jumpToBottom(true)}
+          className="ml-card absolute bottom-4 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium shadow-xl hover:opacity-95 transition-opacity"
+        >
+          <ArrowDown className="h-3.5 w-3.5" style={{ color: 'var(--ml-accent-fg)' }} />
+          <span>Jump to latest</span>
+        </button>
+      )}
     </div>
   );
 };

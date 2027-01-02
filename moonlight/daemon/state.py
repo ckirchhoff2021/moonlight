@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from moonlight.automations.scheduler import AutomationScheduler
@@ -19,7 +21,7 @@ from moonlight.config import (
 from moonlight.dispatch.adapters import CLIRegistry
 from moonlight.dispatch.mcp_bridge import MCPBridge
 from moonlight.dispatch.runner import TaskRunner
-from moonlight.events import EventBus, MoonlightEvent
+from moonlight.events import EventBus, EventType, MoonlightEvent
 from moonlight.evolution.manager import EvolutionManager
 from moonlight.knowledge.vault import KnowledgeEngine
 from moonlight.memory.manager import MemoryManager
@@ -161,6 +163,7 @@ class DaemonState:
         session_id: str,
         *,
         turn_id: str | None = None,
+        recent_completed_window_sec: float = 5.0,
     ) -> list[MoonlightEvent]:
         buf = self.session_event_buffers.get(session_id)
         if not buf:
@@ -169,10 +172,22 @@ class DaemonState:
         if turn_id is not None:
             return [ev for ev in events if ev.turn_id == turn_id]
         active = self.active_turns.get(session_id)
-        target_turn = active.turn_id if active is not None else events[-1].turn_id
-        if target_turn:
-            return [ev for ev in events if ev.turn_id == target_turn]
-        return events
+        if active is not None:
+            target_turn = active.turn_id
+            return [ev for ev in events if ev.turn_id == target_turn] if target_turn else events
+        # No active turn: only replay a very recently finished turn (REST->WS attach race window)
+        last_ev = events[-1]
+        try:
+            ts = datetime.fromisoformat(last_ev.timestamp)
+            if ts.tzinfo is None:
+                ts = ts.replace(tzinfo=UTC)
+            age_sec = (datetime.now(UTC) - ts).total_seconds()
+        except Exception:  # noqa: BLE001
+            age_sec = 0.0
+        if age_sec > recent_completed_window_sec:
+            return []
+        target_turn = last_ev.turn_id
+        return [ev for ev in events if ev.turn_id == target_turn] if target_turn else events
 
     def is_session_busy(self, session_id: str) -> bool:
         turn = self.active_turns.get(session_id)
@@ -304,6 +319,39 @@ def create_daemon_state(
         event_bus=resolved_bus,
     )
 
+    async def _subagent_runner(role: str, prompt: str, cwd: str) -> str:
+        """Execute a focused read-only subagent turn using NativeEngine."""
+        sub_state = state_ref[0]
+        if sub_state is None:
+            return f"[subagent:{role}] Daemon state not initialized."
+        sub_engine = sub_state.engines.get("native") or next(iter(sub_state.engines.values()), None)
+        if sub_engine is None:
+            return f"[subagent:{role}] No runtime engine available."
+
+        sub_ctx = TurnContext(
+            session_id=f"subagent_{role}_{id(prompt) & 0xFFFF:x}",
+            user_message=prompt,
+            cwd=Path(cwd).expanduser().resolve() if cwd else Path.cwd(),
+            mode="plan",
+            system_prompt=(
+                f"You are a focused Moonlight subagent acting as '{role}'. "
+                "Operate strictly in read-only mode, verify facts directly from files/tools, "
+                "and return a concise structured report."
+            ),
+            max_turns=8,
+        )
+        chunks: list[str] = []
+        err_text = ""
+        async for ev in sub_engine.run_turn(sub_ctx):
+            if ev.type == EventType.ASSISTANT_TEXT_DELTA and ev.data.get("delta"):
+                chunks.append(str(ev.data["delta"]))
+            elif ev.type == EventType.TURN_FAILED and ev.data.get("error"):
+                err_text = str(ev.data["error"])
+        if err_text:
+            return f"[subagent:{role}] Failed: {err_text}"
+        out = "".join(chunks).strip()
+        return f"[subagent:{role}]\n{out}" if out else f"[subagent:{role}] Completed with no text output."
+
     resolved_registry = tool_registry or build_default_registry(
         supervisor=resolved_supervisor,
         config=resolved_config,
@@ -318,6 +366,7 @@ def create_daemon_state(
         evolution_manager=resolved_evolution,
         skills_scanner=resolved_skills,
         studios_manager=resolved_studios,
+        subagent_runner=_subagent_runner,
     )
 
     if engines is not None:

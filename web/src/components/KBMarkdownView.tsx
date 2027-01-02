@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import {
   AlertTriangle,
   BookOpen,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { MermaidBlock } from './ArtifactPreview';
+import { HighlightedCode } from './CodeHighlighter';
 
 const OBSIDIAN_EMBED_IMG_RE =
   /!\[\[([^\]|]+?\.(?:png|jpe?g|webp|gif|svg|bmp|ico|avif))(?:\|([^\]]+))?\]\]/gi;
@@ -25,6 +28,12 @@ const OBSIDIAN_WIKILINK_RE = /(?<!!)\[\[([^\]|#]+?)(?:#([^\]|]*))?(?:\|([^\]]+))
 
 const KB_SANITIZE_SCHEMA = {
   ...defaultSchema,
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [...(defaultSchema.attributes?.code || []), 'className'],
+    span: [...(defaultSchema.attributes?.span || []), 'className'],
+    div: [...(defaultSchema.attributes?.div || []), 'className'],
+  },
   protocols: {
     ...defaultSchema.protocols,
     href: [...(defaultSchema.protocols?.href || []), 'obsidian-wikilink'],
@@ -139,21 +148,19 @@ const KBCodeBlock: React.FC<{ className?: string; children?: React.ReactNode }> 
   };
 
   return (
-    <div className="my-4 overflow-hidden rounded-xl border bg-[#0c101a] text-slate-100 shadow-sm">
-      <div className="flex items-center justify-between border-b border-slate-800/90 bg-slate-900/90 px-3 py-1.5 text-[11px] text-slate-400">
+    <div className="my-4 overflow-hidden rounded-xl border ml-card shadow-sm">
+      <div className="flex items-center justify-between border-b px-3 py-1.5 text-[11px] opacity-80 ml-subtle">
         <span className="font-mono">{lang || 'code'}</span>
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-slate-800 hover:text-slate-200"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-black/5 dark:hover:bg-white/10"
         >
-          {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+          {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
-      <pre className="m-0 overflow-x-auto p-3.5 font-mono text-xs leading-6 bg-transparent">
-        <code>{raw}</code>
-      </pre>
+      <HighlightedCode code={raw} lang={lang} />
     </div>
   );
 };
@@ -269,8 +276,8 @@ export const KBMarkdownView: React.FC<KBMarkdownViewProps> = ({
     <>
       <article className="mx-auto max-w-4xl text-[14.5px] leading-[1.78] text-[var(--ml-text)]">
         <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          rehypePlugins={[rehypeRaw, [rehypeSanitize, KB_SANITIZE_SCHEMA]]}
+          remarkPlugins={[remarkGfm, remarkMath]}
+          rehypePlugins={[rehypeRaw, [rehypeSanitize, KB_SANITIZE_SCHEMA], rehypeKatex]}
           urlTransform={(url) =>
             url.startsWith('obsidian-wikilink://') ? url : defaultUrlTransform(url)
           }

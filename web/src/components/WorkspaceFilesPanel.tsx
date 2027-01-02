@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import {
   AtSign,
   Check,
@@ -34,8 +36,19 @@ import {
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import type { WorkspaceFilePreviewResp, WorkspaceTreeEntry } from '../lib/types';
+import { HighlightedCode } from './CodeHighlighter';
 import { DiffViewer } from './DiffViewer';
 import { stripYamlFrontmatter } from './KBMarkdownView';
+
+const WORKSPACE_MD_SANITIZE_SCHEMA = {
+  ...defaultSchema,
+  attributes: {
+    ...defaultSchema.attributes,
+    code: [...(defaultSchema.attributes?.code || []), 'className'],
+    span: [...(defaultSchema.attributes?.span || []), 'className'],
+    div: [...(defaultSchema.attributes?.div || []), 'className'],
+  },
+};
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -83,8 +96,19 @@ function gitBadgeClass(status: string | null): string {
   return 'bg-amber-500/15 text-amber-500';
 }
 
-const CodeLinesView: React.FC<{ content: string; expanded?: boolean }> = ({ content, expanded = false }) => {
+const CodeLinesView: React.FC<{ content: string; language?: string | null; expanded?: boolean }> = ({
+  content,
+  language,
+  expanded = false,
+}) => {
   const lines = useMemo(() => content.split('\n'), [content]);
+  if (language && content.length <= 60_000) {
+    return (
+      <div className={`overflow-auto text-[11px] leading-5 ${expanded ? 'h-full' : 'max-h-64'}`}>
+        <HighlightedCode code={content} lang={language} className="text-[11px] leading-5" />
+      </div>
+    );
+  }
   return (
     <div
       className={`overflow-auto font-mono text-[11px] leading-5 ${
@@ -294,12 +318,12 @@ const FilePreviewSurface: React.FC<FilePreviewSurfaceProps> = ({
 
         {preview.kind === 'markdown' && preview.content !== null && (
           showRawMd ? (
-            <CodeLinesView content={preview.content} expanded={expanded} />
+            <CodeLinesView content={preview.content} language="markdown" expanded={expanded} />
           ) : (
             <div className="prose prose-xs sm:prose-sm max-w-none dark:prose-invert p-3.5 prose-pre:rounded-xl">
               <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                rehypePlugins={[rehypeRaw, [rehypeSanitize, defaultSchema]]}
+                remarkPlugins={[remarkGfm, remarkMath]}
+                rehypePlugins={[rehypeRaw, [rehypeSanitize, WORKSPACE_MD_SANITIZE_SCHEMA], rehypeKatex]}
               >
                 {stripYamlFrontmatter(preview.content)}
               </ReactMarkdown>
@@ -308,7 +332,7 @@ const FilePreviewSurface: React.FC<FilePreviewSurfaceProps> = ({
         )}
 
         {(preview.kind === 'code' || preview.kind === 'text') && preview.content !== null && (
-          <CodeLinesView content={preview.content} expanded={expanded} />
+          <CodeLinesView content={preview.content} language={preview.language} expanded={expanded} />
         )}
 
         {preview.kind === 'binary' && (

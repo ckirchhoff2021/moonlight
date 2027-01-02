@@ -198,6 +198,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     localStorage.setItem('moonlight_theme_id', themeId);
     localStorage.setItem('moonlight_theme', meta.mode);
+    const desktopBridge = (
+      window as unknown as {
+        __moonlightDesktop?: { setTheme?: (mode: 'dark' | 'light', bgHex: string) => void };
+      }
+    ).__moonlightDesktop;
+    desktopBridge?.setTheme?.(meta.mode, meta.swatches[0]);
   }, [themeId]);
 
   useEffect(() => {

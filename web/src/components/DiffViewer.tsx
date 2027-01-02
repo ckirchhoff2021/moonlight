@@ -52,6 +52,38 @@ function parseUnifiedDiff(diff: string): ParsedLine[] {
   return parsed;
 }
 
+interface InlineSegment {
+  text: string;
+  changed: boolean;
+}
+
+function computeInlineDiff(oldText: string, newText: string): {
+  oldSegs: InlineSegment[];
+  newSegs: InlineSegment[];
+} {
+  let prefix = 0;
+  const minLen = Math.min(oldText.length, newText.length);
+  while (prefix < minLen && oldText[prefix] === newText[prefix]) prefix++;
+
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const build = (s: string): InlineSegment[] => {
+    const out: InlineSegment[] = [];
+    if (prefix > 0) out.push({ text: s.slice(0, prefix), changed: false });
+    const mid = s.slice(prefix, s.length - suffix);
+    if (mid) out.push({ text: mid, changed: true });
+    if (suffix > 0) out.push({ text: s.slice(s.length - suffix), changed: false });
+    return out.length > 0 ? out : [{ text: s, changed: false }];
+  };
+  return { oldSegs: build(oldText), newSegs: build(newText) };
+}
+
 export const DiffViewer: React.FC<DiffViewerProps> = ({
   diff,
   title,
@@ -62,6 +94,21 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   const [copied, setCopied] = useState(false);
 
   const lines = useMemo(() => parseUnifiedDiff(diff), [diff]);
+  const inlineHighlights = useMemo(() => {
+    const map = new Map<number, InlineSegment[]>();
+    for (let i = 0; i < lines.length - 1; i++) {
+      if (lines[i].type === 'del' && lines[i + 1].type === 'add') {
+        const { oldSegs, newSegs } = computeInlineDiff(
+          lines[i].content.slice(1),
+          lines[i + 1].content.slice(1),
+        );
+        map.set(i, oldSegs);
+        map.set(i + 1, newSegs);
+        i++;
+      }
+    }
+    return map;
+  }, [lines]);
   const stats = useMemo(() => {
     let adds = 0;
     let dels = 0;
@@ -74,7 +121,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
 
   if (!diff.trim()) {
     return (
-      <div className="rounded-lg border px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
+      <div className="rounded-lg border px-3 py-2 text-xs opacity-65">
         No diff content available.
       </div>
     );
@@ -88,29 +135,29 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-slate-50 dark:bg-[#0b0e14]">
+    <div className="ml-card overflow-hidden rounded-xl border">
       <div
         onClick={() => setCollapsed((v) => !v)}
-        className="flex cursor-pointer items-center justify-between border-b bg-slate-100/80 px-3 py-1.5 text-xs dark:bg-slate-900/80"
+        className="ml-subtle flex cursor-pointer items-center justify-between border-b px-3 py-1.5 text-xs"
       >
         <div className="flex items-center gap-2 min-w-0">
           {collapsed ? (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-55" />
           ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-55" />
           )}
-          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-          <span className="truncate font-mono text-[11px] font-medium text-slate-700 dark:text-slate-200">
+          <FileCode2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
+          <span className="truncate font-mono text-[11px] font-medium">
             {title || 'Unified Diff'}
           </span>
         </div>
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0 tabular-nums">
           <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400">+{stats.adds}</span>
           <span className="font-mono text-[11px] text-rose-600 dark:text-rose-400">-{stats.dels}</span>
           <button
             onClick={handleCopy}
             title="Copy diff"
-            className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className="rounded p-1 opacity-65 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
           </button>
@@ -126,20 +173,43 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                 : line.type === 'del'
                   ? 'bg-rose-500/10 text-rose-800 dark:text-rose-300'
                   : line.type === 'hunk'
-                    ? 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-300 font-semibold'
+                    ? 'ml-accent-soft font-semibold'
                     : line.type === 'header'
-                      ? 'bg-slate-100/70 text-slate-500 dark:bg-slate-900/50 dark:text-slate-400'
-                      : 'text-slate-700 dark:text-slate-300';
+                      ? 'ml-subtle opacity-65'
+                      : 'opacity-85';
+            const segs = inlineHighlights.get(i);
 
             return (
               <div key={i} className={`flex whitespace-pre px-2 ${bgClass}`}>
-                <span className="w-9 shrink-0 select-none pr-2 text-right text-[10px] text-slate-400/70">
+                <span className="w-9 shrink-0 select-none pr-2 text-right text-[10px] opacity-40 tabular-nums">
                   {line.oldLine ?? ''}
                 </span>
-                <span className="w-9 shrink-0 select-none pr-2 text-right text-[10px] text-slate-400/70">
+                <span className="w-9 shrink-0 select-none pr-2 text-right text-[10px] opacity-40 tabular-nums">
                   {line.newLine ?? ''}
                 </span>
-                <span className="flex-1">{line.content || ' '}</span>
+                <span className="flex-1">
+                  {segs ? (
+                    <>
+                      <span>{line.content[0]}</span>
+                      {segs.map((seg, idx) =>
+                        seg.changed ? (
+                          <mark
+                            key={idx}
+                            className={`rounded-sm px-0.5 text-inherit ${
+                              line.type === 'add' ? 'bg-emerald-500/30' : 'bg-rose-500/30'
+                            }`}
+                          >
+                            {seg.text}
+                          </mark>
+                        ) : (
+                          <span key={idx}>{seg.text}</span>
+                        ),
+                      )}
+                    </>
+                  ) : (
+                    line.content || ' '
+                  )}
+                </span>
               </div>
             );
           })}

@@ -432,8 +432,18 @@ export const CapabilitiesPage: React.FC = () => {
               </div>
             )}
             {testSummary && (
-              <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
-                Summary: {JSON.stringify(testSummary)}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums">
+                {Object.entries(testSummary).map(([k, v]) => (
+                  <span
+                    key={k}
+                    className="ml-subtle inline-flex items-center gap-1 rounded-lg border px-2 py-0.5"
+                  >
+                    <span className="opacity-65">{k}:</span>
+                    <span className="font-semibold">
+                      {typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v)}
+                    </span>
+                  </span>
+                ))}
               </div>
             )}
           </div>

@@ -142,12 +142,21 @@ export interface ToolCallRecord {
   error?: string;
   citations?: KBCitation[];
   task_id?: string;
+  subagent_namespace?: string;
 }
 
 export interface SessionContextBreakdown {
   system_tokens: number;
   messages_tokens: number;
   tool_outputs_tokens: number;
+}
+
+export interface LoadedInstructionMeta {
+  path: string;
+  name: string;
+  scope: string;
+  chars: number;
+  truncated?: boolean;
 }
 
 export interface SessionContextStats {
@@ -165,6 +174,8 @@ export interface SessionContextStats {
   model_id: string;
   breakdown: SessionContextBreakdown;
   cumulative_tokens: TokenUsage;
+  loaded_instructions?: LoadedInstructionMeta[];
+  loaded_pinned_memories?: number;
 }
 
 export interface SessionDetailResp {

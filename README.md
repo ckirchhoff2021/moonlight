@@ -13,7 +13,7 @@
   <a href="docs/USER_GUIDE.md">📖 完整使用说明（Markdown）</a> •
   <a href="docs/USER_GUIDE.html">🌐 交互式使用说明（HTML）</a> •
   <a href="docs/SPEC.md">📐 架构规格书</a> •
-  <a href="AGENTS.md">🧭 开发蓝图</a>
+  <a href="docs/BLUEPRINT.md">🧭 开发蓝图</a>
 </p>
 
 ---
@@ -135,7 +135,7 @@ open -a /Applications/Moonlight.app
 ```text
 moonlight/
 ├── README.md                 # 本文件：项目简介与快速开始
-├── AGENTS.md                 # 项目总蓝图与工程规范
+├── docs/BLUEPRINT.md         # 项目总蓝图与架构设计文档
 ├── docs/
 │   ├── USER_GUIDE.md         # 完整使用说明书（Markdown 版）
 │   ├── USER_GUIDE.html       # 完整使用说明书（独立交互式 HTML 版，可直接浏览器打开）

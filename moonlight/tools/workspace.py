@@ -25,6 +25,25 @@ SubagentRunner = Callable[[str, str, str], Awaitable[str]]
 _BACKGROUND_PROCESSES: dict[str, asyncio.subprocess.Process] = {}
 
 
+async def cleanup_background_processes() -> int:
+    """Terminate any lingering background shell processes started via run_shell(background=True)."""
+    terminated = 0
+    for bg_id, proc in list(_BACKGROUND_PROCESSES.items()):
+        _BACKGROUND_PROCESSES.pop(bg_id, None)
+        if proc.returncode is None:
+            try:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+                terminated += 1
+            except ProcessLookupError:
+                pass
+    return terminated
+
+
 def _resolve_path(path: str, cwd: str | Path = ".") -> Path:
     base = Path(cwd).expanduser().resolve()
     raw = Path(path).expanduser()

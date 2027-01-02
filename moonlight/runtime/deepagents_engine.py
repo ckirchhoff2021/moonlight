@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import sqlite3
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -17,9 +18,10 @@ from langgraph.types import Command, interrupt
 
 from moonlight.config import MoonlightConfig, MoonlightPaths, redact_secrets
 from moonlight.events import EventBus, EventType, MoonlightEvent
-from moonlight.runtime.approval import ApprovalFSM
+from moonlight.runtime.approval import ApprovalFSM, extract_shell_command_prefix
 from moonlight.runtime.context_meter import summarize_tool_content_for_display
 from moonlight.runtime.engine import ApprovalDecision, EngineId, TurnContext
+from moonlight.runtime.instructions import build_multimodal_user_content
 from moonlight.runtime.router import (
     AllRoutesFailedError,
     ModelRouter,
@@ -91,6 +93,12 @@ def _add_session_allow_entries(
         if cli_name:
             allowlist.add(f"dispatch:{cli_name}")
         return
+    if norm_name in ("run_shell", "execute"):
+        cmd = str(args.get("command") or args.get("cmd") or args.get("script") or "")
+        prefix = extract_shell_command_prefix(cmd)
+        if prefix:
+            allowlist.add(f"shell_prefix:{prefix}")
+            return
     if category:
         allowlist.add(category)
     if norm_name:
@@ -289,6 +297,38 @@ class DeepAgentsEngine:
         flag = self._cancel_flags.get(self._turn_key(session_id, turn_id))
         if flag is not None:
             flag.set()
+
+    async def reset_session_checkpoint(self, session_id: str) -> bool:
+        """Delete LangGraph checkpoint history for `session_id` so the next turn re-seeds from compacted history."""
+        db_path = self._checkpoints_db
+        if not db_path.is_file():
+            return False
+
+        def _delete_sync() -> bool:
+            conn = sqlite3.connect(str(db_path))
+            try:
+                tables = {
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+                deleted = False
+                for tbl in ("checkpoints", "writes", "checkpoint_blobs"):
+                    if tbl in tables:
+                        cur = conn.execute(f"DELETE FROM {tbl} WHERE thread_id = ?", (session_id,))
+                        if cur.rowcount and cur.rowcount > 0:
+                            deleted = True
+                conn.commit()
+                return deleted
+            finally:
+                conn.close()
+
+        try:
+            return await asyncio.to_thread(_delete_sync)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Failed to reset checkpoint for session %s: %s", session_id, exc)
+            return False
 
     def _factory_accepts_target(self) -> bool:
         if self.model_factory is None:
@@ -497,9 +537,13 @@ class DeepAgentsEngine:
 
                             if not (isinstance(item, tuple) and len(item) == 3):
                                 continue
-                            _namespace, mode, data = item
+                            namespace, mode, data = item
+                            subagent_ns = "/".join(str(p) for p in namespace) if namespace else ""
 
                             if mode == "messages":
+                                if subagent_ns:
+                                    # Do not merge subgraph/subagent intermediate text into parent reply stream
+                                    continue
                                 if not (isinstance(data, tuple) and len(data) >= 1):
                                     continue
                                 msg = data[0]
@@ -617,7 +661,7 @@ class DeepAgentsEngine:
                                                             turn_usage["prompt_tokens"] += inp
                                                             turn_usage["completion_tokens"] += out
                                                             turn_usage["total_tokens"] += tot
-                                            if msg_id not in streamed_msg_ids:
+                                            if not subagent_ns and msg_id not in streamed_msg_ids:
                                                 if msg_id:
                                                     streamed_msg_ids.add(msg_id)
                                                 text_val, thinking_val = _extract_text_from_content(
@@ -654,17 +698,20 @@ class DeepAgentsEngine:
                                                 if tc_id not in proposed_call_ids:
                                                     proposed_call_ids.add(tc_id)
                                                     side_effects_started = True
+                                                    tc_event_data: dict[str, Any] = {
+                                                        "tool_call_id": tc_id,
+                                                        "tool_name": norm_name,
+                                                        "raw_tool_name": raw_name,
+                                                        "args": tc_args,
+                                                    }
+                                                    if subagent_ns:
+                                                        tc_event_data["subagent_namespace"] = subagent_ns
                                                     yield await self._emit(
                                                         MoonlightEvent(
                                                             session_id=ctx.session_id,
                                                             turn_id=ctx.turn_id,
                                                             type=EventType.TOOL_PROPOSED,
-                                                            data={
-                                                                "tool_call_id": tc_id,
-                                                                "tool_name": norm_name,
-                                                                "raw_tool_name": raw_name,
-                                                                "args": tc_args,
-                                                            },
+                                                            data=tc_event_data,
                                                         )
                                                     )
                                                     action = ApprovalFSM.classify_tool_call(
@@ -792,8 +839,9 @@ class DeepAgentsEngine:
 
     async def run_turn(self, ctx: TurnContext) -> AsyncIterator[MoonlightEvent]:
         messages: list[dict[str, Any]] = []
-        if ctx.user_message:
-            messages.append({"role": "user", "content": ctx.user_message})
+        if ctx.user_message or ctx.attachments:
+            content = build_multimodal_user_content(ctx.user_message, ctx.attachments)
+            messages.append({"role": "user", "content": content})
         async for ev in self._stream_graph(
             ctx,
             {"messages": messages},

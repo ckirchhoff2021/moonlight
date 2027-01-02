@@ -313,6 +313,32 @@ export const InspectorPanel: React.FC = () => {
                   <span>Compacted: {contextStats.compacted_times}×</span>
                 </div>
 
+                {((contextStats.loaded_instructions && contextStats.loaded_instructions.length > 0) ||
+                  (contextStats.loaded_pinned_memories ?? 0) > 0) && (
+                  <div className="border-t pt-2 mt-1 space-y-1">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider opacity-55">
+                      Auto-Loaded Instructions & Pinned Memory
+                    </div>
+                    {(contextStats.loaded_instructions || []).map((ins) => (
+                      <div
+                        key={ins.path}
+                        title={ins.path}
+                        className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[10.5px] ml-card border"
+                      >
+                        <span className="truncate font-mono">{ins.name}</span>
+                        <span className="shrink-0 rounded px-1.5 py-0.5 text-[9.5px] ml-accent-soft">
+                          {ins.scope}
+                        </span>
+                      </div>
+                    ))}
+                    {(contextStats.loaded_pinned_memories ?? 0) > 0 && (
+                      <div className="text-[10.5px] opacity-75">
+                        Pinned memories injected: <strong className="font-mono">{contextStats.loaded_pinned_memories}</strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {contextStats.should_compact && (
                   <button
                     type="button"

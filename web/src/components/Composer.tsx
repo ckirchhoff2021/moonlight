@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  BrainCircuit,
+  Check,
+  ChevronDown,
   Compass,
   Cpu,
   FileText,
@@ -10,8 +13,11 @@ import {
   Mic,
   Minimize2,
   Paperclip,
+  Play,
   SearchCheck,
   Send,
+  Settings,
+  Shield,
   Sparkles,
   Square,
   Target,
@@ -24,8 +30,35 @@ import {
 import { api } from '../lib/api';
 import { WavVoiceRecorder } from '../lib/audioRecorder';
 import { useApp } from '../lib/store';
-import type { AttachmentRef, EngineKind, PermissionMode } from '../lib/types';
+import type { AttachmentRef, EngineKind, PermissionMode, ServiceDTO } from '../lib/types';
 import { SLASH_WORKFLOWS, matchSlashWorkflow } from '../lib/workflows';
+
+interface LocalQwenOption {
+  serviceId: 'qwen35-4b' | 'qwen35-9b';
+  value: string;
+  label: string;
+  memHint: string;
+}
+
+const LOCAL_QWEN_OPTIONS: LocalQwenOption[] = [
+  {
+    serviceId: 'qwen35-4b',
+    value: 'local_qwen/qwen35-4b',
+    label: 'Qwen3.5-4B',
+    memHint: '~3.8 GB',
+  },
+  {
+    serviceId: 'qwen35-9b',
+    value: 'local_qwen/qwen35-9b',
+    label: 'Qwen3.5-9B',
+    memHint: '~7.5 GB',
+  },
+];
+
+function isImageAttachment(att: AttachmentRef): boolean {
+  if (att.mime_type?.toLowerCase().startsWith('image/')) return true;
+  return /\.(png|jpe?g|webp|gif|bmp)$/i.test(att.filename || att.path || '');
+}
 
 interface SuggestionItem {
   id: string;
@@ -39,7 +72,10 @@ interface SuggestionItem {
 
 export const Composer: React.FC = () => {
   const {
+    activeSession,
     activeSessionId,
+    draftMode,
+    draftModelOverride,
     composerDraft,
     setComposerDraft,
     sendChatMessage,
@@ -48,6 +84,8 @@ export const Composer: React.FC = () => {
     clis,
     skills,
     services,
+    providers,
+    routing,
     sessionFiles,
     contextStats,
     cwd,
@@ -56,6 +94,7 @@ export const Composer: React.FC = () => {
     compactActiveSession,
     refreshServicesAndMemory,
     refreshTasks,
+    setMountSkillModalOpen,
     pushToast,
     setPage,
   } = useApp();
@@ -67,6 +106,156 @@ export const Composer: React.FC = () => {
   const [dismissedPopup, setDismissedPopup] = useState(false);
   const [compactingBanner, setCompactingBanner] = useState(false);
   const [dismissedWarningKey, setDismissedWarningKey] = useState<string | null>(null);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [launchingServiceId, setLaunchingServiceId] = useState<string | null>(null);
+  const modelMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setModelMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModelMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [modelMenuOpen]);
+
+  const envModelOptions = useMemo(() => {
+    const localEnvProvs = providers.filter(
+      (p) => p.enabled && p.source === 'local_env' && p.has_key && p.default_model,
+    );
+    const sourceList =
+      localEnvProvs.length > 0
+        ? localEnvProvs
+        : providers.filter((p) => p.enabled && p.id === 'research_brain' && p.default_model);
+
+    const opts: Array<{ value: string; label: string; modelId: string }> = [];
+    const seen = new Set<string>();
+    for (const p of sourceList) {
+      const m = p.default_model || p.models[0];
+      if (!m) continue;
+      const val = `${p.id}/${m}`;
+      if (!seen.has(val)) {
+        seen.add(val);
+        opts.push({ value: val, label: p.display_name, modelId: m });
+      }
+    }
+    return opts;
+  }, [providers]);
+
+  const serviceById = useMemo(() => {
+    const map = new Map<string, ServiceDTO>();
+    for (const svc of services) map.set(svc.id, svc);
+    return map;
+  }, [services]);
+
+  const currentMode: PermissionMode = activeSession?.mode || draftMode;
+  const currentModel = activeSession ? activeSession.model_override || '' : draftModelOverride || '';
+  const defaultBrain = routing?.brain?.primary || envModelOptions[0]?.value || '';
+  const effectiveModel = currentModel || defaultBrain;
+
+  const activeModelDisplay = useMemo(() => {
+    const envMatch = envModelOptions.find((o) => o.value === effectiveModel);
+    if (envMatch) return envMatch.label;
+    const localMatch = LOCAL_QWEN_OPTIONS.find((o) => o.value === effectiveModel);
+    if (localMatch) {
+      const svc = serviceById.get(localMatch.serviceId);
+      const online = svc?.status === 'ready';
+      return `${localMatch.label}${online ? '' : ' (Offline)'}`;
+    }
+    if (effectiveModel) {
+      const parts = effectiveModel.split('/');
+      return parts[parts.length - 1] || effectiveModel;
+    }
+    return 'Select Model';
+  }, [effectiveModel, envModelOptions, serviceById]);
+
+  const activeSkillsCount = useMemo(
+    () => skills.filter((s) => s.active_in_session).length,
+    [skills],
+  );
+
+  const handleSelectEnvModel = async (value: string) => {
+    const nextOverride = value === defaultBrain ? null : value;
+    await updateActiveSession({ model_override: nextOverride });
+    setModelMenuOpen(false);
+  };
+
+  const handleSelectLocalQwen = async (opt: LocalQwenOption) => {
+    const svc = serviceById.get(opt.serviceId);
+    if (svc?.status !== 'ready') {
+      pushToast('info', `${opt.label} is offline. Click "Start" on the right to launch it first.`);
+      return;
+    }
+    await updateActiveSession({ model_override: opt.value });
+    setModelMenuOpen(false);
+  };
+
+  const handleLaunchLocalQwen = async (e: React.MouseEvent, opt: LocalQwenOption) => {
+    e.stopPropagation();
+    setLaunchingServiceId(opt.serviceId);
+    try {
+      pushToast('info', `Starting local ${opt.label} (:8103)...`);
+      await api.serviceAction(opt.serviceId, 'start');
+      await refreshServicesAndMemory();
+      await updateActiveSession({ model_override: opt.value });
+      pushToast('success', `${opt.label} is online and selected as active model`);
+      setModelMenuOpen(false);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : `Failed to start ${opt.label}`);
+    } finally {
+      setLaunchingServiceId(null);
+    }
+  };
+
+  const handleStopLocalQwen = async (e: React.MouseEvent, opt: LocalQwenOption) => {
+    e.stopPropagation();
+    setLaunchingServiceId(opt.serviceId);
+    try {
+      await api.serviceAction(opt.serviceId, 'stop');
+      await refreshServicesAndMemory();
+      if (effectiveModel === opt.value) {
+        await updateActiveSession({ model_override: null });
+      }
+      pushToast('success', `Stopped ${opt.label} and freed unified memory`);
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : `Failed to stop ${opt.label}`);
+    } finally {
+      setLaunchingServiceId(null);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) {
+          const ext = f.type.split('/')[1] || 'png';
+          const named =
+            f.name && f.name !== 'image.png'
+              ? f
+              : new File([f], `pasted_${Date.now()}_${i}.${ext}`, { type: f.type || 'image/png' });
+          files.push(named);
+        }
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      void handleUploadFiles(files);
+    }
+  };
 
   // SenseVoice voice input state
   const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'transcribing'>('idle');
@@ -758,7 +947,7 @@ export const Composer: React.FC = () => {
           void handleUploadFiles(e.dataTransfer.files);
         }
       }}
-      className="ml-header relative border-t px-4 py-3"
+      className="relative px-4 sm:px-6 pb-3.5 pt-1"
     >
       {dragOver && (
         <div className="absolute inset-2 z-30 flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-indigo-500 bg-indigo-500/10 text-xs font-medium text-indigo-600 dark:text-indigo-300">
@@ -767,7 +956,7 @@ export const Composer: React.FC = () => {
         </div>
       )}
 
-      <div className="relative w-full">
+      <div className="relative mx-auto w-full max-w-3xl xl:max-w-4xl">
         {/* Autocomplete Popup */}
         {activeSuggestions.length > 0 && (
           <div className="ml-card absolute bottom-full left-0 right-0 mb-2 z-30 max-h-72 overflow-y-auto rounded-xl border p-1.5 shadow-2xl">
@@ -932,29 +1121,44 @@ export const Composer: React.FC = () => {
           </div>
         )}
 
-        {/* Attachment Chips */}
+        {/* Attachment Chips (with image thumbnail preview) */}
         {attachments.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {attachments.map((att) => (
-              <span
-                key={att.id}
-                className="inline-flex items-center gap-1.5 rounded-lg border bg-slate-100 px-2.5 py-1 text-xs dark:bg-slate-800"
-              >
-                <Paperclip className="h-3 w-3 text-indigo-500" />
-                <span className="max-w-[180px] truncate font-mono text-[11px]">{att.filename}</span>
-                <button
-                  onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
-                  className="text-slate-400 hover:text-rose-500"
+          <div className="mb-2 flex flex-wrap gap-2">
+            {attachments.map((att) => {
+              const isImg = isImageAttachment(att);
+              return (
+                <span
+                  key={att.id}
+                  className="ml-card inline-flex items-center gap-2 rounded-xl border px-2 py-1.5 text-xs shadow-sm"
                 >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
+                  {isImg ? (
+                    <img
+                      src={api.mediaPreviewUrl(att.path)}
+                      alt={att.filename}
+                      className="h-8 w-8 rounded-lg object-cover border"
+                    />
+                  ) : (
+                    <Paperclip className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
+                  )}
+                  <span className="max-w-[180px] truncate font-mono text-[11px]">{att.filename}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachments((prev) => prev.filter((a) => a.id !== att.id))}
+                    className="rounded p-0.5 opacity-55 hover:opacity-100 hover:text-rose-500"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              );
+            })}
           </div>
         )}
 
-        {/* Input Box */}
-        <div className="ml-card flex items-end gap-2 rounded-2xl border p-2 shadow-sm transition-shadow focus-within:ring-2" style={{ ['--tw-ring-color' as string]: 'var(--ml-accent-ring)' }}>
+        {/* Unified Codex / Antigravity Composer Card */}
+        <div
+          className="ml-card rounded-2xl border shadow-sm transition-shadow focus-within:ring-2"
+          style={{ ['--tw-ring-color' as string]: 'var(--ml-accent-ring)' }}
+        >
           <input
             ref={fileInputRef}
             type="file"
@@ -967,88 +1171,256 @@ export const Composer: React.FC = () => {
               }
             }}
           />
-          <button
-            type="button"
-            disabled={uploading}
-            onClick={() => fileInputRef.current?.click()}
-            title="Attach file (or drag & drop)"
-            className="rounded-xl p-2 text-slate-500 hover:bg-slate-200 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100 disabled:opacity-50"
-          >
-            <Paperclip className="h-4 w-4" />
-          </button>
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={composerDraft}
-            onChange={(e) => {
-              setComposerDraft(e.target.value);
-              setDismissedPopup(false);
-              setSelectedIdx(0);
-              e.target.style.height = 'auto';
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder="Message Moonlight... (/ for commands, @ for files, CLIs, skills, KB, memory)"
-            className="max-h-44 flex-1 resize-none bg-transparent py-1.5 text-sm leading-relaxed outline-none placeholder:text-slate-400"
-          />
+          <div className="px-3.5 pt-2.5 pb-1.5">
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={composerDraft}
+              onChange={(e) => {
+                setComposerDraft(e.target.value);
+                setDismissedPopup(false);
+                setSelectedIdx(0);
+                e.target.style.height = 'auto';
+                e.target.style.height = `${Math.min(e.target.scrollHeight, 180)}px`;
+              }}
+              onPaste={handlePaste}
+              onKeyDown={handleKeyDown}
+              placeholder="Message Moonlight... (Cmd+V to paste images · / workflows · @ mentions)"
+              className="max-h-44 w-full resize-none bg-transparent py-1 text-sm leading-relaxed outline-none placeholder:opacity-50"
+            />
+          </div>
 
-          <button
-            type="button"
-            disabled={voiceState === 'transcribing'}
-            onClick={() => {
-              if (voiceState === 'recording') {
-                void handleStopAndTranscribeVoice();
-              } else {
-                void handleStartVoice();
-              }
-            }}
-            title={
-              voiceState === 'recording'
-                ? 'Stop recording and transcribe with SenseVoice'
-                : voiceState === 'transcribing'
-                  ? 'Transcribing with SenseVoice...'
-                  : 'Voice input via local SenseVoiceSmall (click to record)'
-            }
-            className={`rounded-xl p-2 transition-colors disabled:opacity-50 ${
-              voiceState === 'recording'
-                ? 'bg-rose-600 text-white animate-pulse hover:bg-rose-500'
-                : 'text-slate-500 hover:bg-slate-200 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-            }`}
-          >
-            {voiceState === 'transcribing' ? (
-              <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />
-            ) : voiceState === 'recording' ? (
-              <Square className="h-4 w-4 fill-current" />
-            ) : (
-              <Mic className="h-4 w-4" />
-            )}
-          </button>
+          {/* Integrated Footer Control Strip */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-2.5 py-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              {/* Model Selector (opens upward) */}
+              <div ref={modelMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setModelMenuOpen((v) => !v)}
+                  className="flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium ml-subtle hover:opacity-100 opacity-90 transition-opacity"
+                >
+                  <BrainCircuit className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--ml-accent-fg)' }} />
+                  <span className="max-w-[140px] truncate">{activeModelDisplay}</span>
+                  <ChevronDown className="h-3 w-3 opacity-55" />
+                </button>
 
-          {isGenerating ? (
-            <button
-              type="button"
-              onClick={() => void cancelActiveTurn()}
-              title="Stop generation"
-              className="flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2 text-xs font-medium text-white hover:bg-rose-500 transition-colors"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" />
-              Stop
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={!composerDraft.trim() && attachments.length === 0}
-              onClick={() => void handleSend()}
-              className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40 transition-colors"
-            >
-              <Send className="h-3.5 w-3.5" />
-              Send
-            </button>
-          )}
+                {modelMenuOpen && (
+                  <div className="ml-card absolute bottom-full left-0 mb-2 z-50 w-72 overflow-hidden rounded-xl border shadow-2xl">
+                    <div className="border-b px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider opacity-55 ml-subtle">
+                      Configured Models (.env)
+                    </div>
+                    <div className="p-1.5 space-y-0.5">
+                      {envModelOptions.map((opt) => {
+                        const selected = effectiveModel === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => void handleSelectEnvModel(opt.value)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                              selected ? 'ml-accent-soft font-semibold' : 'hover:bg-black/5 dark:hover:bg-white/5'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate">{opt.label}</div>
+                              <div className="truncate font-mono text-[10px] opacity-55">{opt.modelId}</div>
+                            </div>
+                            {selected && <Check className="h-3.5 w-3.5 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="border-y px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider opacity-55 ml-subtle">
+                      Local Deployable (MLX :8103)
+                    </div>
+                    <div className="p-1.5 space-y-1">
+                      {LOCAL_QWEN_OPTIONS.map((opt) => {
+                        const svc = serviceById.get(opt.serviceId);
+                        const isOnline = svc?.status === 'ready';
+                        const isBusy =
+                          launchingServiceId === opt.serviceId || svc?.status === 'starting';
+                        const selected = effectiveModel === opt.value;
+                        return (
+                          <div
+                            key={opt.value}
+                            onClick={() => void handleSelectLocalQwen(opt)}
+                            className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
+                              isOnline
+                                ? selected
+                                  ? 'ml-accent-soft cursor-pointer font-semibold'
+                                  : 'cursor-pointer hover:bg-black/5 dark:hover:bg-white/5'
+                                : 'opacity-70 cursor-not-allowed'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    isOnline ? 'bg-emerald-500' : isBusy ? 'bg-amber-400 animate-pulse' : 'bg-slate-400'
+                                  }`}
+                                />
+                                <span className="truncate">{opt.label}</span>
+                                <span className="font-mono text-[10px] opacity-55">{opt.memHint}</span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {selected && isOnline && <Check className="h-3.5 w-3.5" />}
+                              {isBusy ? (
+                                <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-2 py-0.5 text-[10px] text-amber-400">
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                  Starting
+                                </span>
+                              ) : isOnline ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => void handleStopLocalQwen(e, opt)}
+                                  className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] opacity-80 hover:border-rose-500/40 hover:text-rose-400"
+                                >
+                                  <Square className="h-2.5 w-2.5" />
+                                  Stop
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => void handleLaunchLocalQwen(e, opt)}
+                                  className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-emerald-500"
+                                >
+                                  <Play className="h-2.5 w-2.5" />
+                                  Start
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="border-t p-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModelMenuOpen(false);
+                          setPage('settings');
+                        }}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/5"
+                      >
+                        <Settings className="h-3 w-3" />
+                        Manage API Providers
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Permission Mode Segmented Toggle */}
+              <div className="flex items-center rounded-lg border p-0.5 text-[11px] ml-subtle">
+                <Shield className="mx-1 h-3 w-3 text-amber-500 shrink-0" />
+                {(['plan', 'accept-edits', 'auto'] as PermissionMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => void updateActiveSession({ mode: m })}
+                    className={`rounded-md px-1.5 py-0.5 font-medium transition-colors ${
+                      currentMode === m
+                        ? m === 'auto'
+                          ? 'bg-amber-600 text-white'
+                          : m === 'plan'
+                            ? 'bg-sky-600 text-white'
+                            : 'bg-emerald-600 text-white'
+                        : 'opacity-65 hover:opacity-100'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+
+              {/* Skills Mount Quick Pill */}
+              <button
+                type="button"
+                onClick={() => setMountSkillModalOpen(true)}
+                title={`Active skills: ${activeSkillsCount}. Click to mount skills from library.`}
+                className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium ml-subtle opacity-85 hover:opacity-100 transition-opacity"
+              >
+                <Sparkles className="h-3 w-3 text-emerald-500" />
+                <span className="tabular-nums">{activeSkillsCount}</span>
+              </button>
+
+              {/* Attach File */}
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach file (drag & drop or Cmd+V image)"
+                className="rounded-lg p-1.5 opacity-70 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-40 transition-opacity"
+              >
+                <Paperclip className="h-3.5 w-3.5" />
+              </button>
+
+              {/* SenseVoice Voice Input */}
+              <button
+                type="button"
+                disabled={voiceState === 'transcribing'}
+                onClick={() => {
+                  if (voiceState === 'recording') {
+                    void handleStopAndTranscribeVoice();
+                  } else {
+                    void handleStartVoice();
+                  }
+                }}
+                title={
+                  voiceState === 'recording'
+                    ? 'Stop recording and transcribe with SenseVoice'
+                    : voiceState === 'transcribing'
+                      ? 'Transcribing with SenseVoice...'
+                      : 'Voice input via local SenseVoiceSmall'
+                }
+                className={`rounded-lg p-1.5 transition-colors disabled:opacity-40 ${
+                  voiceState === 'recording'
+                    ? 'bg-rose-600 text-white animate-pulse hover:bg-rose-500'
+                    : 'opacity-70 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10'
+                }`}
+              >
+                {voiceState === 'transcribing' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--ml-accent-fg)' }} />
+                ) : voiceState === 'recording' ? (
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                ) : (
+                  <Mic className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isGenerating ? (
+                <button
+                  type="button"
+                  onClick={() => void cancelActiveTurn()}
+                  title="Stop generation"
+                  className="flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500 transition-colors"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!composerDraft.trim() && attachments.length === 0}
+                  onClick={() => void handleSend()}
+                  className="ml-accent-btn flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-medium disabled:opacity-40 transition-colors"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Send
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[10px] opacity-65">
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 px-1 text-[10.5px] opacity-60">
           <div className="flex flex-wrap items-center gap-1">
             {SLASH_WORKFLOWS.map((wf) => {
               const active = activeWorkflowMatch?.workflow.name === wf.name;
@@ -1058,7 +1430,7 @@ export const Composer: React.FC = () => {
                   type="button"
                   onClick={() => activateWorkflowChip(wf.command)}
                   title={`${wf.title}: ${wf.description}`}
-                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] transition-all ${
+                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] transition-all ${
                     active
                       ? wf.colorClass
                       : 'border-transparent hover:border-current/20 hover:opacity-100 ml-subtle'
@@ -1069,7 +1441,7 @@ export const Composer: React.FC = () => {
               );
             })}
           </div>
-          <span className="hidden md:inline">Enter to send • Shift+Enter newline • / commands • @ mentions</span>
+          <span className="hidden md:inline">Enter to send · Shift+Enter newline · Cmd+V paste image</span>
         </div>
       </div>
     </div>

@@ -289,3 +289,53 @@
 .markdown-body pre {
   margin: 0;
 }
+
+/* Shiki syntax-highlighted code blocks */
+.ml-shiki pre.shiki {
+  margin: 0 !important;
+  padding: 0.875rem 1rem;
+  background: transparent !important;
+  overflow-x: auto;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.62;
+}
+
+.ml-shiki pre.shiki code {
+  background: transparent !important;
+  padding: 0 !important;
+  border: 0 !important;
+  font-size: inherit;
+}
+
+/* KaTeX math rendering inside Markdown */
+.katex-display {
+  margin: 0.85rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.35rem 0;
+}
+
+.katex {
+  font-size: 1.02em;
+}
+
+/* Subtle editorial prose refinement */
+.ml-prose {
+  font-size: 14.5px;
+  line-height: 1.72;
+}
+
+.ml-prose pre {
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+
+/* Marker classes for macOS desktop AppKit window drag bridge (handled in App.tsx) */
+.ml-titlebar-drag {
+  user-select: none;
+}
+.ml-titlebar-nodrag {
+  user-select: auto;
+}

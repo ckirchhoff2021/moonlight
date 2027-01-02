@@ -29,6 +29,7 @@ from moonlight.daemon.routes import (
     workspace,
 )
 from moonlight.daemon.state import DaemonState, create_daemon_state
+from moonlight.tools.workspace import cleanup_background_processes
 
 
 def create_app(
@@ -84,6 +85,8 @@ def create_app(
                         await test_run.task
 
             if st.manage_lifecycle:
+                with contextlib.suppress(Exception):
+                    await cleanup_background_processes()
                 with contextlib.suppress(Exception):
                     await st.supervisor.shutdown_all()
                 with contextlib.suppress(Exception):

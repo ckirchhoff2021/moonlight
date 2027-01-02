@@ -1,6 +1,6 @@
 # Moonlight 产品与技术规格说明书（SPEC）
 
-> 本文档是 [`AGENTS.md`](../AGENTS.md) 的配套详细规格书，定义 Moonlight 的系统架构、数据契约、服务端口与 32GB 内存治理策略、外部 CLI 编排协议、Built-in 工具集、Web UI / CLI 交互规范以及分阶段验收标准。
+> 本文档是 [`docs/BLUEPRINT.md`](BLUEPRINT.md) 的配套详细规格书，定义 Moonlight 的系统架构、数据契约、服务端口与 32GB 内存治理策略、外部 CLI 编排协议、Built-in 工具集、Web UI / CLI 交互规范以及分阶段验收标准。
 
 ---
 

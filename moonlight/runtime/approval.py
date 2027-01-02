@@ -260,7 +260,30 @@ def _check_segment_dangerous(tokens: list[str]) -> tuple[bool, str]:
             ):
                 return True, "Blocked dangerous shell command (force git push)"
 
+    if head == "git" and rest and rest[0] == "reset" and "--hard" in rest[1:]:
+        return True, "Blocked dangerous shell command (destructive git reset --hard)"
+
     return False, ""
+
+
+def extract_shell_command_prefix(command: str) -> str:
+    """Return normalized executable prefix (e.g. 'touch', 'npm', 'python') for scoped allowlisting."""
+    stripped = command.strip()
+    if not stripped:
+        return ""
+    tokens = _tokenize_lenient(stripped)
+    idx = 0
+    while idx < len(tokens) and os.path.basename(tokens[idx]) in ("sudo", "env", "command"):
+        idx += 1
+    if idx >= len(tokens):
+        return ""
+    return os.path.basename(tokens[idx]).lower()
+
+
+_PIPE_TO_SHELL_RE = re.compile(
+    r"\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:ba|z|da|k|c)?sh\b",
+    re.IGNORECASE,
+)
 
 
 def is_dangerous_shell_command(command: str) -> tuple[bool, str]:
@@ -270,6 +293,8 @@ def is_dangerous_shell_command(command: str) -> tuple[bool, str]:
         return False, ""
     if _FORK_BOMB_PATTERN.search(normalized):
         return True, "Blocked dangerous shell command (fork bomb)"
+    if _PIPE_TO_SHELL_RE.search(normalized):
+        return True, "Blocked dangerous shell command (piping remote script to shell)"
 
     for snippet in _extract_subshell_snippets(normalized):
         for seg in _split_unquoted_segments(snippet):
@@ -452,8 +477,13 @@ class ApprovalFSM:
                 return "allow"
             if mode == "plan":
                 return "deny"
-            # mode == "accept-edits"
-            if "shell" in allowset or tool_name in allowset:
+            # mode == "accept-edits": support scoped command-prefix allowlist (and legacy "shell")
+            prefix = extract_shell_command_prefix(cmd)
+            if (
+                (prefix and f"shell_prefix:{prefix}" in allowset)
+                or "shell" in allowset
+                or tool_name in allowset
+            ):
                 return "allow"
             return "require_approval"
 

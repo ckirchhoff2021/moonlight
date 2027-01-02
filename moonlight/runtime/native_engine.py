@@ -14,8 +14,9 @@ import httpx
 
 from moonlight.config import MoonlightConfig, MoonlightPaths, redact_secrets
 from moonlight.events import EventBus, EventType, MoonlightEvent
-from moonlight.runtime.approval import ApprovalFSM
+from moonlight.runtime.approval import ApprovalFSM, extract_shell_command_prefix
 from moonlight.runtime.engine import ApprovalDecision, EngineId, TurnContext
+from moonlight.runtime.instructions import build_multimodal_user_content
 from moonlight.runtime.router import ModelRouter, ResolvedTarget
 from moonlight.storage.db import Storage
 from moonlight.tools.registry import ToolRegistry, build_default_registry
@@ -83,7 +84,7 @@ class HttpxLLMClient:
         self,
         *,
         transport: httpx.AsyncBaseTransport | httpx.BaseTransport | None = None,
-        timeout_sec: float = 60.0,
+        timeout_sec: float = 180.0,
     ) -> None:
         self._transport = transport
         self._timeout_sec = timeout_sec
@@ -156,19 +157,31 @@ class HttpxLLMClient:
                     }
                 )
             else:
-                api_messages.append({"role": role, "content": str(msg.get("content", ""))})
+                raw_content = msg.get("content", "")
+                if isinstance(raw_content, list):
+                    api_messages.append({"role": role, "content": raw_content})
+                else:
+                    api_messages.append({"role": role, "content": str(raw_content)})
 
+        use_stream = self._transport is None
         payload: dict[str, Any] = {
             "model": target.model,
             "messages": api_messages,
-            "stream": False,
+            "stream": use_stream,
         }
+        if use_stream:
+            payload["stream_options"] = {"include_usage": True}
         if tools:
             payload["tools"] = tools
 
         headers = {"Content-Type": "application/json"}
         if target.api_key:
             headers["Authorization"] = f"Bearer {target.api_key}"
+
+        if use_stream:
+            return await self._complete_openai_stream(
+                client, target, headers, payload
+            )
 
         resp = await client.post(
             f"{target.base_url}/chat/completions",
@@ -177,6 +190,9 @@ class HttpxLLMClient:
         )
         resp.raise_for_status()
         data = resp.json()
+        return self._parse_openai_json(data)
+
+    def _parse_openai_json(self, data: dict[str, Any]) -> NativeLLMResponse:
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         text = str(message.get("content") or "")
@@ -202,6 +218,97 @@ class HttpxLLMClient:
                 "total_tokens": int(usage.get("total_tokens", 0)),
             },
             raw=data,
+        )
+
+    async def _complete_openai_stream(
+        self,
+        client: httpx.AsyncClient,
+        target: ResolvedTarget,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+        on_delta: Any | None = None,
+    ) -> NativeLLMResponse:
+        text_parts: list[str] = []
+        thinking_parts: list[str] = []
+        tc_acc: dict[int, dict[str, str]] = {}
+        usage_dict: dict[str, int] = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
+
+        async with client.stream(
+            "POST",
+            f"{target.base_url}/chat/completions",
+            headers=headers,
+            json=payload,
+        ) as resp:
+            resp.raise_for_status()
+            ctype = (resp.headers.get("content-type") or "").lower()
+            if "text/event-stream" not in ctype:
+                raw_bytes = await resp.aread()
+                data = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+                return self._parse_openai_json(data)
+
+            async for line in resp.aiter_lines():
+                stripped = line.strip()
+                if not stripped or not stripped.startswith("data:"):
+                    continue
+                body = stripped[5:].strip()
+                if body == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(body)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(chunk.get("usage"), dict):
+                    u = chunk["usage"]
+                    usage_dict["prompt_tokens"] = int(u.get("prompt_tokens") or usage_dict["prompt_tokens"])
+                    usage_dict["completion_tokens"] = int(u.get("completion_tokens") or usage_dict["completion_tokens"])
+                    usage_dict["total_tokens"] = int(
+                        u.get("total_tokens")
+                        or (usage_dict["prompt_tokens"] + usage_dict["completion_tokens"])
+                    )
+                choices = chunk.get("choices") or []
+                if not choices:
+                    continue
+                delta = choices[0].get("delta") or {}
+                r_delta = delta.get("reasoning_content")
+                if isinstance(r_delta, str) and r_delta:
+                    thinking_parts.append(r_delta)
+                    if on_delta is not None:
+                        await on_delta("thinking", r_delta)
+                c_delta = delta.get("content")
+                if isinstance(c_delta, str) and c_delta:
+                    text_parts.append(c_delta)
+                    if on_delta is not None:
+                        await on_delta("text", c_delta)
+                for tc_chunk in delta.get("tool_calls") or []:
+                    idx = int(tc_chunk.get("index", 0))
+                    entry = tc_acc.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                    if tc_chunk.get("id"):
+                        entry["id"] = str(tc_chunk["id"])
+                    fn = tc_chunk.get("function") or {}
+                    if fn.get("name"):
+                        entry["name"] += str(fn["name"])
+                    if fn.get("arguments"):
+                        entry["arguments"] += str(fn["arguments"])
+
+        parsed_calls = [
+            NativeToolCall(
+                id=entry["id"] or uuid.uuid4().hex,
+                name=entry["name"],
+                arguments=_parse_json_args(entry["arguments"]),
+            )
+            for _, entry in sorted(tc_acc.items())
+            if entry["name"]
+        ]
+        return NativeLLMResponse(
+            text="".join(text_parts),
+            thinking="".join(thinking_parts),
+            tool_calls=parsed_calls,
+            usage=usage_dict,
+            raw={},
         )
 
     async def _complete_anthropic(
@@ -247,7 +354,7 @@ class HttpxLLMClient:
 
         payload: dict[str, Any] = {
             "model": target.model,
-            "max_tokens": 4096,
+            "max_tokens": 8192,
             "messages": api_messages,
         }
         if system_prompt:
@@ -352,12 +459,16 @@ class HttpxLLMClient:
         cand = (data.get("candidates") or [{}])[0]
         parts = (cand.get("content") or {}).get("parts") or []
         text_parts: list[str] = []
+        thinking_parts: list[str] = []
         parsed_calls: list[NativeToolCall] = []
         for part in parts:
             if not isinstance(part, dict):
                 continue
             if "text" in part:
-                text_parts.append(str(part["text"]))
+                if part.get("thought"):
+                    thinking_parts.append(str(part["text"]))
+                else:
+                    text_parts.append(str(part["text"]))
             if "functionCall" in part:
                 fc = part["functionCall"]
                 parsed_calls.append(
@@ -372,6 +483,7 @@ class HttpxLLMClient:
         ct = int(usage.get("candidatesTokenCount", 0))
         return NativeLLMResponse(
             text="".join(text_parts),
+            thinking="".join(thinking_parts),
             tool_calls=parsed_calls,
             usage={"prompt_tokens": pt, "completion_tokens": ct, "total_tokens": pt + ct},
             raw=data,
@@ -444,10 +556,12 @@ class NativeEngine:
         return self.registry.to_json_schemas(provider_format=fmt, compact_only=compact)
 
     def _prompt_for_target(self, ctx: TurnContext, target: ResolvedTarget) -> str:
+        if self._is_compact_target(target):
+            if ctx.system_prompt and len(ctx.system_prompt) <= 1200:
+                return ctx.system_prompt
+            return COMPACT_LOCAL_QWEN_PROMPT
         if ctx.system_prompt:
             return ctx.system_prompt
-        if self._is_compact_target(target):
-            return COMPACT_LOCAL_QWEN_PROMPT
         return DEFAULT_NATIVE_SYSTEM_PROMPT
 
     async def _run_react_loop(
@@ -474,6 +588,11 @@ class NativeEngine:
             )
 
         final_text = ""
+        total_usage: dict[str, int] = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
         try:
             step = start_step
             queued_calls = list(pending_calls or [])
@@ -491,9 +610,81 @@ class NativeEngine:
                     return
 
                 if not queued_calls:
+                    delta_queue: asyncio.Queue[tuple[str, str] | None] = asyncio.Queue()
+                    streamed_live = False
+
+                    async def _on_delta(
+                        kind: str,
+                        delta_str: str,
+                        _q: asyncio.Queue[tuple[str, str] | None] = delta_queue,
+                    ) -> None:
+                        await _q.put((kind, delta_str))
+
                     async def _call(target: ResolvedTarget) -> NativeLLMResponse:
                         prompt = self._prompt_for_target(ctx, target)
                         tools_payload = self._tools_for_target(target)
+                        if (
+                            isinstance(self.llm_client, HttpxLLMClient)
+                            and self.llm_client._transport is None
+                            and target.provider.kind not in ("anthropic", "gemini")
+                        ):
+                            api_messages: list[dict[str, Any]] = []
+                            if prompt:
+                                api_messages.append({"role": "system", "content": prompt})
+                            for msg in messages:
+                                role = msg.get("role", "user")
+                                if role == "assistant" and msg.get("tool_calls"):
+                                    api_messages.append(
+                                        {
+                                            "role": "assistant",
+                                            "content": msg.get("content") or "",
+                                            "tool_calls": [
+                                                {
+                                                    "id": tc["id"],
+                                                    "type": "function",
+                                                    "function": {
+                                                        "name": tc["name"],
+                                                        "arguments": json.dumps(
+                                                            tc.get("arguments", {}),
+                                                            ensure_ascii=False,
+                                                        ),
+                                                    },
+                                                }
+                                                for tc in msg["tool_calls"]
+                                            ],
+                                        }
+                                    )
+                                elif role == "tool":
+                                    api_messages.append(
+                                        {
+                                            "role": "tool",
+                                            "tool_call_id": msg.get("tool_call_id", ""),
+                                            "content": str(msg.get("content", "")),
+                                        }
+                                    )
+                                else:
+                                    raw_c = msg.get("content", "")
+                                    api_messages.append(
+                                        {
+                                            "role": role,
+                                            "content": raw_c if isinstance(raw_c, list) else str(raw_c),
+                                        }
+                                    )
+                            payload: dict[str, Any] = {
+                                "model": target.model,
+                                "messages": api_messages,
+                                "stream": True,
+                                "stream_options": {"include_usage": True},
+                            }
+                            if tools_payload:
+                                payload["tools"] = tools_payload
+                            headers = {"Content-Type": "application/json"}
+                            if target.api_key:
+                                headers["Authorization"] = f"Bearer {target.api_key}"
+                            async with self.llm_client._client() as client:
+                                return await self.llm_client._complete_openai_stream(
+                                    client, target, headers, payload, on_delta=_on_delta
+                                )
                         return await self.llm_client.complete(
                             target=target,
                             messages=messages,
@@ -501,33 +692,74 @@ class NativeEngine:
                             system_prompt=prompt,
                         )
 
-                    fb_result = await self.router.invoke_with_fallback(
-                        ctx.role,
-                        _call,
-                        model_override=ctx.model_override,
+                    call_task = asyncio.create_task(
+                        self.router.invoke_with_fallback(
+                            ctx.role,
+                            _call,
+                            model_override=ctx.model_override,
+                        )
                     )
+                    call_task.add_done_callback(
+                        lambda _t, _q=delta_queue: _q.put_nowait(None)
+                    )
+
+                    while True:
+                        item = await delta_queue.get()
+                        if item is None:
+                            break
+                        streamed_live = True
+                        dkind, dval = item
+                        clean_d = self._redact(dval)
+                        if dkind == "thinking":
+                            yield await self._emit(
+                                MoonlightEvent(
+                                    session_id=ctx.session_id,
+                                    turn_id=ctx.turn_id,
+                                    type=EventType.ASSISTANT_THINKING_DELTA,
+                                    data={"delta": clean_d},
+                                )
+                            )
+                        else:
+                            yield await self._emit(
+                                MoonlightEvent(
+                                    session_id=ctx.session_id,
+                                    turn_id=ctx.turn_id,
+                                    type=EventType.ASSISTANT_TEXT_DELTA,
+                                    data={"delta": clean_d},
+                                )
+                            )
+
+                    fb_result = await call_task
                     resp = fb_result.value
 
-                    if resp.thinking:
-                        yield await self._emit(
-                            MoonlightEvent(
-                                session_id=ctx.session_id,
-                                turn_id=ctx.turn_id,
-                                type=EventType.ASSISTANT_THINKING_DELTA,
-                                data={"delta": self._redact(resp.thinking)},
+                    if resp.usage:
+                        total_usage["prompt_tokens"] += int(resp.usage.get("prompt_tokens", 0))
+                        total_usage["completion_tokens"] += int(resp.usage.get("completion_tokens", 0))
+                        total_usage["total_tokens"] += int(resp.usage.get("total_tokens", 0))
+
+                    if not streamed_live:
+                        if resp.thinking:
+                            yield await self._emit(
+                                MoonlightEvent(
+                                    session_id=ctx.session_id,
+                                    turn_id=ctx.turn_id,
+                                    type=EventType.ASSISTANT_THINKING_DELTA,
+                                    data={"delta": self._redact(resp.thinking)},
+                                )
                             )
-                        )
-                    if resp.text:
-                        clean_text = self._redact(resp.text)
-                        final_text = clean_text
-                        yield await self._emit(
-                            MoonlightEvent(
-                                session_id=ctx.session_id,
-                                turn_id=ctx.turn_id,
-                                type=EventType.ASSISTANT_TEXT_DELTA,
-                                data={"delta": clean_text},
+                        if resp.text:
+                            clean_text = self._redact(resp.text)
+                            final_text = clean_text
+                            yield await self._emit(
+                                MoonlightEvent(
+                                    session_id=ctx.session_id,
+                                    turn_id=ctx.turn_id,
+                                    type=EventType.ASSISTANT_TEXT_DELTA,
+                                    data={"delta": clean_text},
+                                )
                             )
-                        )
+                    elif resp.text:
+                        final_text = self._redact(resp.text)
 
                     assistant_entry: dict[str, Any] = {
                         "role": "assistant",
@@ -550,7 +782,7 @@ class NativeEngine:
                                     "text": final_text,
                                     "model": fb_result.target.target_id,
                                     "fallback_used": fb_result.fallback_used,
-                                    "usage": resp.usage,
+                                    "usage": total_usage,
                                 },
                             )
                         )
@@ -739,8 +971,9 @@ class NativeEngine:
 
     async def run_turn(self, ctx: TurnContext) -> AsyncIterator[MoonlightEvent]:
         messages = list(ctx.history)
-        if ctx.user_message:
-            messages.append({"role": "user", "content": ctx.user_message})
+        if ctx.user_message or ctx.attachments:
+            content = build_multimodal_user_content(ctx.user_message, ctx.attachments)
+            messages.append({"role": "user", "content": content})
         async for ev in self._run_react_loop(
             ctx,
             messages,
@@ -781,6 +1014,14 @@ class NativeEngine:
                     cli_name = str(tc.arguments.get("cli_name", "")).strip()
                     if cli_name:
                         ctx.session_allowlist.add(f"dispatch:{cli_name}")
+                elif tc.name in ("run_shell", "execute"):
+                    cmd = str(tc.arguments.get("command") or tc.arguments.get("cmd") or "")
+                    prefix = extract_shell_command_prefix(cmd)
+                    if prefix:
+                        ctx.session_allowlist.add(f"shell_prefix:{prefix}")
+                    else:
+                        ctx.session_allowlist.add(paused.action_category)
+                        ctx.session_allowlist.add(tc.name)
                 else:
                     ctx.session_allowlist.add(paused.action_category)
                     ctx.session_allowlist.add(tc.name)

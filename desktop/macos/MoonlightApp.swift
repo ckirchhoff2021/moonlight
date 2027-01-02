@@ -44,8 +44,10 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
             defer: false
         )
         window.title = "Moonlight"
-        window.titlebarAppearsTransparent = false
-        window.backgroundColor = NSColor(calibratedRed: 0.035, green: 0.043, blue: 0.063, alpha: 1.0)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = NSColor(calibratedRed: 0.039, green: 0.051, blue: 0.078, alpha: 1.0)
         window.minSize = NSSize(width: 980, height: 640)
         window.center()
         window.setFrameAutosaveName("MoonlightMainWindow")
@@ -86,6 +88,29 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
                   resolve({ ok: false, cancelled: false, error: String(e) });
                 }
               });
+            },
+            setTheme: function(mode, bgHex) {
+              try {
+                window.webkit.messageHandlers.moonlightDesktop.postMessage({
+                  action: 'setTheme',
+                  mode: mode || 'dark',
+                  bgHex: bgHex || ''
+                });
+              } catch (e) {}
+            },
+            startWindowDrag: function() {
+              try {
+                window.webkit.messageHandlers.moonlightDesktop.postMessage({
+                  action: 'startWindowDrag'
+                });
+              } catch (e) {}
+            },
+            toggleZoom: function() {
+              try {
+                window.webkit.messageHandlers.moonlightDesktop.postMessage({
+                  action: 'toggleZoom'
+                });
+              } catch (e) {}
             }
           };
         })();
@@ -445,6 +470,17 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         }
     }
 
+    private func colorFromHex(_ hex: String) -> NSColor? {
+        let trimmed = hex.trimmingCharacters(in: CharacterSet(charactersIn: "# \t\n"))
+        guard trimmed.count == 6, let rgb = UInt64(trimmed, radix: 16) else {
+            return nil
+        }
+        let r = CGFloat((rgb >> 16) & 0xFF) / 255.0
+        let g = CGFloat((rgb >> 8) & 0xFF) / 255.0
+        let b = CGFloat(rgb & 0xFF) / 255.0
+        return NSColor(calibratedRed: r, green: g, blue: b, alpha: 1.0)
+    }
+
     private func jsonStringLiteral(_ value: Any) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: []),
               let str = String(data: data, encoding: .utf8) else {
@@ -465,6 +501,37 @@ final class MoonlightAppDelegate: NSObject, NSApplicationDelegate, WKNavigationD
         guard message.name == "moonlightDesktop",
               let body = message.body as? [String: Any],
               let action = body["action"] as? String else {
+            return
+        }
+        if action == "startWindowDrag" {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, let event = NSApp.currentEvent else { return }
+                self.window.performDrag(with: event)
+            }
+            return
+        }
+        if action == "toggleZoom" {
+            DispatchQueue.main.async { [weak self] in
+                self?.window.performZoom(nil)
+            }
+            return
+        }
+        if action == "setTheme" {
+            let mode = (body["mode"] as? String) ?? "dark"
+            let bgHex = (body["bgHex"] as? String) ?? ""
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                let targetAppearance = NSAppearance(named: mode == "light" ? .aqua : .darkAqua)
+                NSApp.appearance = targetAppearance
+                self.window.appearance = targetAppearance
+                if let parsedColor = self.colorFromHex(bgHex) {
+                    self.window.backgroundColor = parsedColor
+                } else {
+                    self.window.backgroundColor = mode == "light"
+                        ? NSColor(calibratedRed: 0.969, green: 0.961, blue: 0.941, alpha: 1.0)
+                        : NSColor(calibratedRed: 0.039, green: 0.051, blue: 0.078, alpha: 1.0)
+                }
+            }
             return
         }
         if action == "pickFolder" {
